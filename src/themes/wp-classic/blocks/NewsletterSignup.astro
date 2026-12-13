@@ -1,0 +1,64 @@
+---
+/**
+ * Newsletter sign-up: WordPress-like widget, dressed like the comment form.
+ *
+ * A plain HTML form posting to this website's own server side
+ * (`lib/newsletter.ts`): it works with no script. The address
+ * subscribes; the partner-offers box is a separate, optional choice
+ * and is never ticked by the markup. Every sentence the visitor agrees
+ * to (intro, box, legal line) comes from the API payload and travels
+ * back sealed in `wording`; the dictionaries only label the controls
+ * and the two status lines, which stay hidden until the block's script
+ * shows one.
+ */
+import type { PageBlock } from '../../../lib/foundry';
+import { NEWSLETTER_SIGNUP_SCRIPT, NEWSLETTER_SIGNUP_STYLE, parseNewsletterSignup } from '../../../lib/blocks/newsletter-signup';
+import { NEWSLETTER_STATUS_ERROR, NEWSLETTER_STATUS_PENDING } from '../../../lib/newsletter-paths';
+import { useTranslations } from '../../../lib/i18n/index';
+import Markdown from '../components/Markdown.astro';
+
+interface Props {
+    block: PageBlock;
+}
+
+const { block } = Astro.props;
+const form = parseNewsletterSignup(block);
+const locale = Astro.locals.locale ?? 'en';
+const t = useTranslations(locale, Astro.locals.wording ?? null);
+---
+
+{form !== null && (
+    <div class="wp-block-newsletter-signup widget comment-respond">
+        {form.title && (
+            <h2 id={form.anchorId} class="wp-block-heading widget-title">{form.title}</h2>
+        )}
+        <Markdown text={form.intro} class="comment-notes" />
+        <style is:inline set:html={NEWSLETTER_SIGNUP_STYLE}></style>
+        <p data-signup-status={NEWSLETTER_STATUS_PENDING} role="status" tabindex="-1" hidden class="wp-block-newsletter-signup__status">{t('newsletterSignup.pending')}</p>
+        <p data-signup-status={NEWSLETTER_STATUS_ERROR} role="alert" tabindex="-1" hidden class="wp-block-newsletter-signup__status">{t('newsletterSignup.error')}</p>
+        <form method="post" action={form.action} accept-charset="UTF-8" data-signup-form class="comment-form">
+            <input type="hidden" name="token" value={form.token} />
+            <input type="hidden" name="stamp" value="" />
+            <input type="hidden" name="page" value={Astro.url.pathname} />
+            <input type="hidden" name="locale" value={locale} />
+            <input type="hidden" name="wording" value={form.wording} />
+            <p class="comment-form-field">
+                <label for={`signup-email-${form.uid}`}>{t('newsletterSignup.emailLabel')} <span class="required-indicator">({t('newsletterSignup.required')})</span></label>
+                <input type="email" id={`signup-email-${form.uid}`} name="email" required maxlength={form.limits.email} autocomplete="email" />
+            </p>
+            <div data-signup-alt aria-hidden="true">
+                <label for={`signup-${form.honeypot}-${form.uid}`}>{t('newsletterSignup.leaveEmpty')}</label>
+                <input type="text" id={`signup-${form.honeypot}-${form.uid}`} name={form.honeypot} value="" tabindex="-1" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" />
+            </div>
+            <p class="comment-form-cookies-consent">
+                <input type="checkbox" id={`signup-partners-${form.uid}`} name="partner_offers" value="1" />
+                <label for={`signup-partners-${form.uid}`}>{form.partnerLabel} <span class="required-indicator">({t('newsletterSignup.optional')})</span></label>
+            </p>
+            <p class="form-submit">
+                <button type="submit" class="submit">{t('newsletterSignup.submit')}</button>
+            </p>
+        </form>
+        <Markdown text={form.legal} class="wp-block-newsletter-signup__legal comment-form-hint" />
+        <script is:inline set:html={NEWSLETTER_SIGNUP_SCRIPT}></script>
+    </div>
+)}

@@ -21,6 +21,7 @@ export type BlockType =
     | 'text'
     | 'key_facts'
     | 'contact_form'
+    | 'newsletter_signup'
     | 'faq'
     | 'quote'
     | 'summary'

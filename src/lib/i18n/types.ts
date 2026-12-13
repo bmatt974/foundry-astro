@@ -354,11 +354,57 @@ export interface Dictionary {
         };
     };
     /**
+     * Newsletter sign-up block (`newsletterSignup`, declared just above
+     * `contactForm`) and the pages its links land on: labels of the
+     * controls and status sentences only. What subscribing means, the
+     * wording of the partner-offers box and the legal line are the
+     * API's (`newsletter_signup` payload) and are stored as proof of
+     * consent; none of them may be written in a dictionary.
+     *
      * Contact form block: labels of the form's controls and its two
      * status lines. The intro sentence above the form is the API's
      * (`contact_form` payload); the subject SLUGS are the API's too,
      * and only their visible labels live here.
      */
+    newsletterSignup: {
+        emailLabel: string;
+        /** Printed after the label of the address field. */
+        required: string;
+        /** Printed after the API's wording of the partner-offers box. */
+        optional: string;
+        submit: string;
+        /** The request was taken: same sentence for a new, a pending and a subscribed address. */
+        pending: string;
+        /** It was not; never says why. */
+        error: string;
+        /** Under the failure page shown without JavaScript. */
+        errorBack: string;
+        /** Label of the field no person should fill, for whoever sees it without the styles. */
+        leaveEmpty: string;
+        /**
+         * The page of a link that was only opened: a question and its
+         * button. Opening a link changes nothing; the button does.
+         */
+        confirmPrompt: string;
+        confirmButton: string;
+        unsubscribePrompt: string;
+        unsubscribeButton: string;
+        partnerWithdrawPrompt: string;
+        partnerWithdrawButton: string;
+        /** Said under the confirmation question and after a confirmation: a status, not the consent wording. */
+        partnersIncluded: string;
+        partnersNotIncluded: string;
+        /** Link, after a confirmation that includes them, to withdraw partner offers alone. */
+        partnerWithdrawLink: string;
+        /** Pages a pressed button lands on. */
+        confirmed: string;
+        unsubscribed: string;
+        partnerWithdrawn: string;
+        /** Expired, already used or altered link; also any outage. */
+        invalidLink: string;
+        /** Link back to the website under any of these pages. */
+        back: string;
+    };
     contactForm: {
         nameLabel: string;
         emailLabel: string;

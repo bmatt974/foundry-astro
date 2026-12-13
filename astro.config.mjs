@@ -4,6 +4,7 @@ import node from '@astrojs/node';
 import tailwindcss from '@tailwindcss/vite';
 import { affiliateRouteIncludes } from './src/lib/affiliate-prefixes.ts';
 import { contactRouteIncludes } from './src/lib/contact-paths.ts';
+import { newsletterRouteIncludes } from './src/lib/newsletter-paths.ts';
 import { allowsThemeSwitch } from './src/lib/theme-switch.ts';
 
 // `astro.config.mjs` runs in raw Node before Vite, so `import.meta.env`
@@ -42,9 +43,10 @@ try {
 // build time.
 const DEPLOY_TARGET = process.env.DEPLOY_TARGET ?? 'node';
 
-// The contact form posts to this website's own server side: its
+// The contact form and the newsletter (sign-up form, links of its
+// mails) are answered by this website's own server side: their
 // root-level paths need the worker exactly like a click does.
-const AFFILIATE_PREFIX_INCLUDES = [...affiliateRouteIncludes(), ...contactRouteIncludes()];
+const AFFILIATE_PREFIX_INCLUDES = [...affiliateRouteIncludes(), ...contactRouteIncludes(), ...newsletterRouteIncludes()];
 
 async function resolveAdapter() {
     if (DEPLOY_TARGET === 'cloudflare') {
