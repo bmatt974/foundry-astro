@@ -20,7 +20,7 @@ const hasContent = facts.length > 0 || freeForm.length > 0 || image !== undefine
             {facts.map((f) => (
                 <li class="wp-block-column">
                     <p class="wp-block-column__label">{f.label}</p>
-                    <p class="wp-block-column__value">{f.value}</p>
+                    <p class="wp-block-column__value">{f.href ? <a href={f.href}>{f.value}</a> : f.value}</p>
                 </li>
             ))}
             {freeForm.map((line) => (

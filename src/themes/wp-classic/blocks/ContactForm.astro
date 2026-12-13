@@ -1,0 +1,75 @@
+---
+/**
+ * Contact form: the WordPress comment form idiom (`comment-respond`, `comment-form-*` rows, `form-submit`).
+ *
+ * A plain HTML form posting to this website's own server side
+ * (`lib/contact-form.ts`): it works with no script, and no address
+ * appears anywhere. The two status lines above the form stay hidden
+ * until the block's script shows one, on the answer for the message
+ * just sent; without a script the server side answers with a page of
+ * its own. Labels come from the dictionaries; the intro
+ * sentence, the action, the token and the name of the field nobody
+ * fills come from the API payload.
+ */
+import type { PageBlock } from '../../../lib/foundry';
+import { CONTACT_FORM_SCRIPT, CONTACT_FORM_STYLE, parseContactForm } from '../../../lib/blocks/contact-form';
+import { CONTACT_STATUS_ERROR, CONTACT_STATUS_SENT } from '../../../lib/contact-status';
+import { useTranslations } from '../../../lib/i18n/index';
+import Markdown from '../components/Markdown.astro';
+
+interface Props {
+    block: PageBlock;
+}
+
+const { block } = Astro.props;
+const form = parseContactForm(block);
+const locale = Astro.locals.locale ?? 'en';
+const t = useTranslations(locale, Astro.locals.wording ?? null);
+---
+
+{form !== null && (
+    <div class="wp-block-contact-form comment-respond">
+        {form.title && (
+            <h2 id={form.anchorId} class="wp-block-heading comment-reply-title">{form.title}</h2>
+        )}
+        {form.intro && <Markdown text={form.intro} class="comment-notes" />}
+        <style is:inline set:html={CONTACT_FORM_STYLE}></style>
+        <p data-contact-status={CONTACT_STATUS_SENT} role="status" tabindex="-1" hidden class="wp-block-contact-form__status">{t('contactForm.sent')}</p>
+        <p data-contact-status={CONTACT_STATUS_ERROR} role="alert" tabindex="-1" hidden class="wp-block-contact-form__status">{t('contactForm.error')}</p>
+        <form method="post" action={form.action} accept-charset="UTF-8" data-contact-form class="comment-form">
+            <input type="hidden" name="token" value={form.token} />
+            <input type="hidden" name="stamp" value="" />
+            <input type="hidden" name="page" value={Astro.url.pathname} />
+            <input type="hidden" name="locale" value={locale} />
+            <p class="comment-form-field">
+                <label for="contact-name">{t('contactForm.nameLabel')} <span class="required-indicator">({t('contactForm.optional')})</span></label>
+                <input type="text" id="contact-name" name="name" maxlength={form.limits.name} autocomplete="name" />
+            </p>
+            <p class="comment-form-field">
+                <label for="contact-email">{t('contactForm.emailLabel')} <span class="required-indicator">({t('contactForm.required')})</span></label>
+                <input type="email" id="contact-email" name="email" required maxlength={form.limits.email} autocomplete="email" aria-describedby="contact-email-hint" />
+                <span id="contact-email-hint" class="comment-form-hint">{t('contactForm.emailHint')}</span>
+            </p>
+            <p class="comment-form-field">
+                <label for="contact-subject">{t('contactForm.subjectLabel')}</label>
+                <select id="contact-subject" name="subject" required>
+                    {form.subjects.map((subject) => (
+                        <option value={subject}>{t(`contactForm.subjects.${subject}`)}</option>
+                    ))}
+                </select>
+            </p>
+            <p data-contact-alt aria-hidden="true">
+                <label for={`contact-${form.honeypot}`}>{t('contactForm.leaveEmpty')}</label>
+                <input type="text" id={`contact-${form.honeypot}`} name={form.honeypot} value="" tabindex="-1" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" />
+            </p>
+            <p class="comment-form-field">
+                <label for="contact-message">{t('contactForm.messageLabel')} <span class="required-indicator">({t('contactForm.required')})</span></label>
+                <textarea id="contact-message" name="message" rows="8" required maxlength={form.limits.message}></textarea>
+            </p>
+            <p class="form-submit">
+                <button type="submit" class="submit wp-element-button">{t('contactForm.submit')}</button>
+            </p>
+        </form>
+        <script is:inline set:html={CONTACT_FORM_SCRIPT}></script>
+    </div>
+)}

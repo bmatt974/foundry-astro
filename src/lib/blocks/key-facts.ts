@@ -10,6 +10,9 @@ import { anchorIdFor } from '../toc.ts';
 export interface KeyFact {
     label: string;
     value: string;
+    /** Path of a page of this website the value links to (the contact
+     *  form on a legal notice). Never an address, never another site. */
+    href?: string;
 }
 
 /**
@@ -58,7 +61,8 @@ export function parseKeyFacts(block: PageBlock): KeyFactsContent {
         const obj = entry as Record<string, unknown>;
         if (typeof obj.label !== 'string' || obj.label === '') continue;
         if (typeof obj.value !== 'string' || obj.value === '') continue;
-        facts.push({ label: obj.label, value: obj.value });
+        const href = internalPath(obj.href);
+        facts.push(href === undefined ? { label: obj.label, value: obj.value } : { label: obj.label, value: obj.value, href });
     }
 
     const title = typeof content.title === 'string' && content.title !== '' ? content.title : undefined;
@@ -70,6 +74,14 @@ export function parseKeyFacts(block: PageBlock): KeyFactsContent {
         freeForm,
         anchorId: title ? anchorIdFor(block, title) : undefined,
     };
+}
+
+/**
+ * Only a path of this origin is a link: no scheme (so no `mailto:`),
+ * no protocol-relative `//host`.
+ */
+function internalPath(raw: unknown): string | undefined {
+    return typeof raw === 'string' && /^\/(?!\/)[^\s\\]*$/.test(raw) ? raw : undefined;
 }
 
 const INLINE_PNG = 'data:image/png;base64,';

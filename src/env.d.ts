@@ -96,6 +96,19 @@ declare global {
         readonly FOUNDRY_API_URL: string;
         readonly FOUNDRY_PREVIEW_TOKEN?: string;
         /**
+         * Secret shared with the Foundry API for the contact form
+         * (`lib/contact-form.ts`): bearer of the forwarded message
+         * and signing key of the timing stamp. Server side only.
+         */
+        readonly FOUNDRY_CONTACT_SECRET?: string;
+        /**
+         * How the deployment's edge reports the visitor's address
+         * (`lib/client-address.ts`): a header name, `x-forwarded-for`
+         * (rightmost entry) or `connection`. Unset, no address is
+         * trusted and the contact form applies one shared limit.
+         */
+        readonly TRUSTED_CLIENT_IP_HEADER?: string;
+        /**
          * Absolute path to a MaxMind GeoLite2 Country .mmdb — the
          * affiliate redirector's geo fallback when no CDN header
          * answered (self-hosted Node deploys only, see .env.example).

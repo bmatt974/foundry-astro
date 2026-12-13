@@ -20,7 +20,7 @@ const hasContent = facts.length > 0 || freeForm.length > 0 || image !== undefine
             {facts.map((f) => (
                 <div>
                     <dt class="text-sm font-medium text-gray-500">{f.label}</dt>
-                    <dd class="text-gray-900">{f.value}</dd>
+                    <dd class="text-gray-900">{f.href ? <a href={f.href} class="underline">{f.value}</a> : f.value}</dd>
                 </div>
             ))}
             {freeForm.map((line) => (

@@ -20,6 +20,7 @@ import type { AffiliateProxyPrefix } from './affiliate-prefixes.ts';
 export type BlockType =
     | 'text'
     | 'key_facts'
+    | 'contact_form'
     | 'faq'
     | 'quote'
     | 'summary'

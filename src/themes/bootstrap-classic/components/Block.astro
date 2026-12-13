@@ -11,6 +11,7 @@
  */
 import type { PageBlock } from '../../../lib/foundry';
 import Text from '../blocks/Text.astro';
+import ContactForm from '../blocks/ContactForm.astro';
 import KeyFacts from '../blocks/KeyFacts.astro';
 import Faq from '../blocks/Faq.astro';
 import Cta from '../blocks/Cta.astro';
@@ -32,6 +33,7 @@ const blockComponents: Partial<Record<string, any>> = {
     text: Text,
     summary: Text,
     key_facts: KeyFacts,
+    contact_form: ContactForm,
     faq: Faq,
     cta: Cta,
     section: Section,

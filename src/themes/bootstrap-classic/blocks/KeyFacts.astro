@@ -26,7 +26,7 @@ const hasContent = facts.length > 0 || freeForm.length > 0 || image !== undefine
             {facts.map((f) => (
                 <li class="list-group-item d-flex justify-content-between align-items-start">
                     <span class="text-secondary fw-medium">{f.label}</span>
-                    <span class="ms-3">{f.value}</span>
+                    <span class="ms-3">{f.href ? <a href={f.href}>{f.value}</a> : f.value}</span>
                 </li>
             ))}
             {freeForm.map((line) => (

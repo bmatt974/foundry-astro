@@ -20,7 +20,7 @@ const hasContent = facts.length > 0 || freeForm.length > 0 || image !== undefine
             {facts.map((f) => (
                 <li class="field-collection-item">
                     <p class="field__label">{f.label}</p>
-                    <div class="field__items">{f.value}</div>
+                    <div class="field__items">{f.href ? <a href={f.href}>{f.value}</a> : f.value}</div>
                 </li>
             ))}
             {freeForm.map((line) => (

@@ -18,6 +18,7 @@
 
 import { defineMiddleware } from 'astro:middleware';
 import { matchAffiliateClickPath, redirectClick } from './lib/affiliate-redirect';
+import { handleContactRequest, matchContactPath } from './lib/contact-form';
 import { fetchWebsiteByHost, resolveTenantForBuild, type TenantResolution } from './lib/foundry';
 import { normaliseHost, shouldUseBuildHostFallback } from './lib/host';
 import { allowsThemeSwitch } from './lib/theme-switch';
@@ -81,6 +82,21 @@ export const onRequest = defineMiddleware(async (context, next) => {
             clientAddress,
             waitUntil,
         });
+    }
+
+    // Contact form: the website's own server side receives the post
+    // and forwards it to Foundry (lib/contact-form.ts). Dispatched
+    // before tenant resolution for the same reason as a click: no CMS
+    // round-trip, and Foundry decides which website the form belongs to.
+    if (matchContactPath(context.url.pathname)) {
+        let clientAddress: string | null = null;
+        try {
+            clientAddress = context.clientAddress;
+        } catch {
+            // Adapter can't provide it: Foundry rate-limits on the headers' address or none.
+        }
+
+        return handleContactRequest({ request: context.request, url: context.url, clientAddress });
     }
 
     // Resolve which tenant this request belongs to. Three layers:

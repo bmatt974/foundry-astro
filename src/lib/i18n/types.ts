@@ -354,6 +354,40 @@ export interface Dictionary {
         };
     };
     /**
+     * Contact form block: labels of the form's controls and its two
+     * status lines. The intro sentence above the form is the API's
+     * (`contact_form` payload); the subject SLUGS are the API's too,
+     * and only their visible labels live here.
+     */
+    contactForm: {
+        nameLabel: string;
+        emailLabel: string;
+        /** Why the address is asked, read with the field. */
+        emailHint: string;
+        subjectLabel: string;
+        messageLabel: string;
+        /** Printed after the label of a field that may stay empty. */
+        optional: string;
+        /** Printed after the label of a field that may not. */
+        required: string;
+        submit: string;
+        /** Shown once the server side confirmed the message was stored. */
+        sent: string;
+        /** Shown whenever it did not; never says why. */
+        error: string;
+        /** Link under the confirmation page shown without JavaScript. */
+        sentBack: string;
+        /** Under the failure page shown without JavaScript: the back button keeps the text. */
+        errorBack: string;
+        /** Label of the field no person should fill, for whoever sees it without the styles. */
+        leaveEmpty: string;
+        subjects: {
+            general: string;
+            report_content: string;
+            my_data: string;
+        };
+    };
+    /**
      * Travel meta-search block — form-control chrome around the
      * API-composed `meta_search` payload (dumb-front contract: the
      * API decides partners, ordering and prefill; these label the
