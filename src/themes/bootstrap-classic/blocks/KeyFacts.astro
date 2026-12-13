@@ -13,8 +13,8 @@ interface Props {
 }
 
 const { block } = Astro.props;
-const { title, facts, freeForm, anchorId } = parseKeyFacts(block);
-const hasContent = facts.length > 0 || freeForm.length > 0;
+const { title, facts, freeForm, image, anchorId } = parseKeyFacts(block);
+const hasContent = facts.length > 0 || freeForm.length > 0 || image !== undefined;
 ---
 
 {hasContent && (
@@ -33,5 +33,10 @@ const hasContent = facts.length > 0 || freeForm.length > 0;
                 <li class="list-group-item">{line}</li>
             ))}
         </ul>
+        {image && (
+            <div class="mt-3" data-nosnippet>
+                <img src={image.src} width={image.width} height={image.height} alt="" decoding="async" class="img-fluid rounded" />
+            </div>
+        )}
     </aside>
 )}

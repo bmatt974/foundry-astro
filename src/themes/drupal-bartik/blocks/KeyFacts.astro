@@ -7,8 +7,8 @@ interface Props {
 }
 
 const { block } = Astro.props;
-const { title, facts, freeForm, anchorId } = parseKeyFacts(block);
-const hasContent = facts.length > 0 || freeForm.length > 0;
+const { title, facts, freeForm, image, anchorId } = parseKeyFacts(block);
+const hasContent = facts.length > 0 || freeForm.length > 0 || image !== undefined;
 ---
 
 {hasContent && (
@@ -29,5 +29,10 @@ const hasContent = facts.length > 0 || freeForm.length > 0;
                 </li>
             ))}
         </ul>
+        {image && (
+            <div class="field field--type-image" data-nosnippet>
+                <img src={image.src} width={image.width} height={image.height} alt="" decoding="async" style="max-width:100%;height:auto" />
+            </div>
+        )}
     </aside>
 )}

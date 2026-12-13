@@ -7,8 +7,8 @@ interface Props {
 }
 
 const { block } = Astro.props;
-const { title, facts, freeForm, anchorId } = parseKeyFacts(block);
-const hasContent = facts.length > 0 || freeForm.length > 0;
+const { title, facts, freeForm, image, anchorId } = parseKeyFacts(block);
+const hasContent = facts.length > 0 || freeForm.length > 0 || image !== undefined;
 ---
 
 {hasContent && (
@@ -27,5 +27,10 @@ const hasContent = facts.length > 0 || freeForm.length > 0;
                 <li class="wp-block-column"><p class="wp-block-column__value">{line}</p></li>
             ))}
         </ul>
+        {image && (
+            <figure class="wp-block-image" data-nosnippet>
+                <img src={image.src} width={image.width} height={image.height} alt="" decoding="async" style="max-width:100%;height:auto" />
+            </figure>
+        )}
     </aside>
 )}
