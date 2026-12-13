@@ -59,7 +59,7 @@ test('parser: the API payload becomes the form, untouched', () => {
 });
 
 test('parser: the honeypot names mean nothing a browser could offer to fill', () => {
-    const composer = readFileSync(new URL('../../app/Services/Contact/ContactFormComposer.php', import.meta.url), 'utf-8');
+    const composer = readFileSync(new URL('../../app/Services/Forms/FormProtection.php', import.meta.url), 'utf-8');
     const names = [...composer.slice(composer.indexOf('HONEYPOT_FIELDS = [')).split('];')[0].matchAll(/'([a-z0-9_]+)'/g)].map((match) => match[1]);
 
     assert.equal(names.length, 8);
@@ -337,6 +337,7 @@ test('wiring: the middleware and the worker routes use the shared path list', ()
     const config = readFileSync(new URL('../astro.config.mjs', import.meta.url), 'utf-8');
 
     assert.match(middleware, /matchContactPath\(context\.url\.pathname\)/);
+    assert.match(middleware, /isContact \? handleContactRequest : handleNewsletterRequest/);
     assert.ok(middleware.indexOf('matchContactPath(context.url.pathname)') < middleware.indexOf('Resolve which tenant'), 'dispatched before tenant resolution');
     assert.match(config, /contactRouteIncludes\(\)/);
 });
