@@ -182,13 +182,16 @@ export function parseHead(html: string): ParsedHead {
     if (open === null) {
         return { hasHead: false, tags: [], documentMetas: scanTags(clean, ['meta']) };
     }
+    // The head ends at `</head>` or at an explicit `<body>`, whichever
+    // comes first: with `</head>` left out, a tag written in the body
+    // is not a head tag, and no crawler reads it as one.
     const start = open.index + open[0].length;
-    const close = clean.slice(start).search(/<\/head\s*>/i);
+    const close = clean.slice(start).search(/<\/head\s*>|<body(?=[\s>])/i);
     const head = close === -1 ? clean.slice(start) : clean.slice(start, start + close);
 
     return {
         hasHead: true,
-        tags: scanTags(head, ['meta', 'link']),
+        tags: scanTags(head, ['meta', 'link', 'base']),
         documentMetas: scanTags(clean, ['meta']),
     };
 }
@@ -337,6 +340,15 @@ export function isRedirectStub(parsed: ParsedHead, pagePath?: string, pageHost =
 /** Content of every `og:image` meta of the head. */
 export function ogImages(parsed: ParsedHead): string[] {
     return metaContents(parsed.tags, 'property', 'og:image').filter((content) => content !== '');
+}
+
+/**
+ * The `<base href>` of the head, the first one as browsers do, or null.
+ * Every relative reference of the page resolves against it.
+ */
+export function baseHref(parsed: ParsedHead): string | null {
+    const href = parsed.tags.find((tag) => tag.name === 'base' && (tag.attrs.href ?? '').trim() !== '')?.attrs.href;
+    return href === undefined ? null : href.trim();
 }
 
 /** Href of every favicon link of the head. */

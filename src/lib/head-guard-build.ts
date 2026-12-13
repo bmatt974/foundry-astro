@@ -23,6 +23,7 @@ import path from 'node:path';
 import { indexBuildRoutes, routeKey, type BuildRoute } from './build-routes.ts';
 import {
     absoluteHttpHost,
+    baseHref,
     checkHead,
     faviconHrefs,
     feedHrefs,
@@ -184,12 +185,24 @@ export async function checkBuildDirectory(root: string, expectations: BuildExpec
     const relative = (file: string): string => path.relative(root, file).split(path.sep).join('/');
     /**
      * The file a reference names inside the build, or null when it
-     * leaves the build (another origin, a data URI). Throws a readable
-     * error on a reference no URL decoder accepts.
+     * leaves the build (another origin, a data URI). A relative
+     * reference resolves against the page's `<base href>` when it has
+     * one, as a browser does. Throws a readable error on a reference
+     * no URL decoder accepts.
      */
-    const localTarget = (reference: string, pageFile: string): string | null => {
+    const localTarget = (written: string, pageFile: string, base: string | null = null): string | null => {
+        let reference = written;
+        const isAbsolute = (value: string): boolean => /^[a-z][a-z0-9+.-]*:/i.test(value) || value.startsWith('//');
+        if (base !== null && !isAbsolute(reference)) {
+            try {
+                const pageUrl = `https://${ownHosts[0]}/${relative(pageFile)}`;
+                reference = new URL(reference, new URL(base, pageUrl)).href;
+            } catch {
+                throw new MalformedReference(written);
+            }
+        }
         let pathname = reference;
-        if (/^[a-z][a-z0-9+.-]*:/i.test(reference) || reference.startsWith('//')) {
+        if (isAbsolute(reference)) {
             const absolute = reference.startsWith('//') ? `https:${reference}` : reference;
             const host = absoluteHttpHost(absolute);
             if (host === null || !ownHosts.includes(host)) {
@@ -208,9 +221,9 @@ export async function checkBuildDirectory(root: string, expectations: BuildExpec
     };
 
     /** Whether the reference is a file of the build; a malformed one becomes a refusal. */
-    const missingLocalFile = async (reference: string, pageFile: string, violations: HeadViolation[], rule: HeadViolation['rule']): Promise<boolean> => {
+    const missingLocalFile = async (reference: string, pageFile: string, violations: HeadViolation[], rule: HeadViolation['rule'], base: string | null = null): Promise<boolean> => {
         try {
-            const target = localTarget(reference, pageFile);
+            const target = localTarget(reference, pageFile, base);
             return target !== null && !(await exists(target));
         } catch (err) {
             if (!(err instanceof MalformedReference)) {
@@ -340,14 +353,15 @@ export async function checkBuildDirectory(root: string, expectations: BuildExpec
             hostnames: ownHosts,
             payload: expectations.payloads?.get(pagePath),
         });
+        const base = baseHref(parsed);
         for (const href of faviconHrefs(parsed)) {
-            if (await missingLocalFile(href, page.file, violations, 'favicon')) {
+            if (await missingLocalFile(href, page.file, violations, 'favicon', base)) {
                 violations.push(refuse('favicon', `favicon link points at a file the build did not write: ${href}`));
             }
         }
         if (page.indexable) {
             for (const image of ogImages(parsed)) {
-                if (await missingLocalFile(image, page.file, violations, 'og:image')) {
+                if (await missingLocalFile(image, page.file, violations, 'og:image', base)) {
                     violations.push(refuse('og:image', `og:image is on the website's own host and the build did not write it: ${image}`));
                 }
             }
@@ -357,7 +371,7 @@ export async function checkBuildDirectory(root: string, expectations: BuildExpec
             for (const href of feedHrefs(parsed)) {
                 let target: string | null = null;
                 try {
-                    target = localTarget(href, page.file);
+                    target = localTarget(href, page.file, base);
                 } catch {
                     violations.push(refuse('feed', `malformed percent-encoding in a URL of the page: ${href}`));
                     continue;

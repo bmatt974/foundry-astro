@@ -781,3 +781,36 @@ test('build: with several feeds in its feed directory, a page linking any one of
     assert.deepEqual(failed(report), [['fr/thermes/index.html', ['feed']]]);
     assert.match(formatBuildReport(report), /the feed of its own locale is fr\/atom\.xml or fr\/feed\.xml/);
 });
+
+// ── Final read ───────────────────────────────
+
+test('the head ends at an explicit <body> when </head> is left out', () => {
+    const inBody = `<!doctype html><html><head><title>t</title><meta name="robots" content="index, follow, max-image-preview:large">
+<body>${Object.values(TAGS).join('')}<main><h1>Colosseum</h1></main></body></html>`;
+    const found = rules(inBody);
+    for (const rule of ['og:title', 'og:description', 'og:image', 'og:url', 'favicon', 'feed']) {
+        assert.ok(found.includes(rule as never), rule);
+    }
+    // Same tags before the body, </head> still omitted: a complete head.
+    const inHead = `<!doctype html><html><head><title>t</title>${Object.values(TAGS).join('')}
+<body class="home"><main><h1>Colosseum</h1></main></body></html>`;
+    assert.deepEqual(rules(inHead), []);
+    // A <body> inside a comment or a script does not end the head.
+    assert.deepEqual(rules(page({}, '<!-- <body> --><script>var s = "<body>";</script>')), []);
+});
+
+test('build: a relative favicon resolves against the <base href> of the page', async () => {
+    const icon = (href: string, base: string): string => page({ feed: '', favicon: `<link rel="icon" href="${href}">` }, `<base href="${base}">`);
+    const root = await build({
+        'index.html': P,
+        'fr/colisee/index.html': icon('assets/icon.png', '/'),
+        'fr/forum/index.html': icon('icon.png', 'https://example.test/assets/'),
+        'fr/thermes/index.html': icon('missing.png', '/assets/'),
+        'fr/cdn/index.html': icon('icon.png', 'https://cdn.other.test/'),
+        'fr/plain/index.html': page({ feed: '', favicon: '<link rel="icon" href="../../assets/icon.png">' }),
+        'assets/icon.png': 'icon',
+        'favicon.ico': 'icon',
+    });
+    const report = await checkBuildDirectory(root, expecting(routes('/', '/fr/colisee', '/fr/forum', '/fr/thermes', '/fr/cdn', '/fr/plain')));
+    assert.deepEqual(failed(report), [['fr/thermes/index.html', ['favicon']]]);
+});
