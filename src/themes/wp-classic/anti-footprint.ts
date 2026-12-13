@@ -21,6 +21,7 @@
  * Loosening the cross-site cluster = bump the independent flag
  * pools, no preset edits.
  */
+import { websiteHasFavicon } from '../../lib/anti-footprint/favicon.ts';
 import { makeIdenticon, pickFromList } from '../../lib/anti-footprint/util.ts';
 import type {
     FakeResponseContext,
@@ -156,6 +157,11 @@ Sitemap: {sitemap_url}
         }
 
         const extraLinks: NonNullable<SeoExtras['extraLinks']> = [];
+        // A Site Icon uploaded in the customizer is printed in the
+        // head; a fresh install prints nothing and ships no file.
+        if (websiteHasFavicon(config, { slug: websiteSlug, fingerprint_preset: presetOverride })) {
+            extraLinks.push({ rel: 'icon', href: '/favicon.ico' });
+        }
         if (dnsSwOrg) extraLinks.push({ rel: 'dns-prefetch', href: '//s.w.org' });
         if (dnsGFonts) extraLinks.push({ rel: 'dns-prefetch', href: '//fonts.googleapis.com' });
         if (xfn) extraLinks.push({ rel: 'profile', href: 'https://gmpg.org/xfn/11' });
@@ -163,6 +169,11 @@ Sitemap: {sitemap_url}
         if (p.wpJson) extraLinks.push({ rel: 'https://api.w.org/', href: '/wp-json/' });
 
         return { extraMeta, extraLinks };
+    },
+
+    // `fresh-install` and `no-icon-uploaded` never set a Site Icon.
+    presetHasFavicon(websiteSlug: string, presetOverride?: string | null): boolean {
+        return presetFor(websiteSlug, presetOverride).favicon === 'identicon';
     },
 
     async fakeResponses(
@@ -188,15 +199,15 @@ Sitemap: {sitemap_url}
                 mime: 'application/json; charset=utf-8',
             });
         }
-        if (p.favicon === 'identicon') {
+        if (websiteHasFavicon(config, { slug: websiteSlug, fingerprint_preset: presetOverride })) {
             out.push({
                 urlPath: '/favicon.ico',
                 body: makeIdenticon(websiteSlug),
                 mime: 'image/x-icon',
             });
         }
-        // `fresh` → no /favicon.ico file → browser sees 404 like
-        // a brand-new WP install. Intentional.
+        // No favicon declared → no /favicon.ico file → browser sees
+        // 404 like a brand-new WP install. Intentional.
 
         return out;
     },

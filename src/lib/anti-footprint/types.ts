@@ -38,6 +38,14 @@ export interface ThemeAntiFootprint {
     seoExtras(websiteSlug: string, presetOverride?: string | null): SeoExtras;
 
     /**
+     * Whether the preset this website draws ships a favicon. This is
+     * the DECLARATION only: nothing but `websiteHasFavicon()`
+     * (`./favicon.ts`) reads it, so the answer can later come from
+     * the website itself without touching a theme.
+     */
+    presetHasFavicon(websiteSlug: string, presetOverride?: string | null): boolean;
+
+    /**
      * Static fake responses this theme needs the post-build step
      * to ship — favicon binaries, xmlrpc fake bodies, REST
      * disabled JSON, etc. Empty array if the theme claims no

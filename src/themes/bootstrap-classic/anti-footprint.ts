@@ -12,6 +12,7 @@
  * no sitemap XSL — the rendered surface is what a hand-built
  * Bootstrap site emits.
  */
+import { websiteHasFavicon } from '../../lib/anti-footprint/favicon.ts';
 import { favHash, makeIdenticon, pickFromList } from '../../lib/anti-footprint/util.ts';
 import type {
     FakeResponseContext,
@@ -74,9 +75,20 @@ Sitemap: {sitemap_url}
         // No generator meta — hand-built Bootstrap sites don't
         // usually advertise a framework in <meta generator>. WP /
         // Drupal do; raw HTML+Bootstrap doesn't.
-        void presetOverride;
-        void websiteSlug;
-        return { extraMeta: [] };
+        return {
+            extraMeta: [],
+            // Named only when the file is shipped (see
+            // `fakeResponses`): a link to a missing icon is worse
+            // than no link.
+            extraLinks: websiteHasFavicon(config, { slug: websiteSlug, fingerprint_preset: presetOverride })
+                ? [{ rel: 'icon', href: '/favicon.ico' }]
+                : [],
+        };
+    },
+
+    // `b5-3-2-bare` is the hand-built site that never uploaded one.
+    presetHasFavicon(websiteSlug: string, presetOverride?: string | null): boolean {
+        return presetFor(websiteSlug, presetOverride).favicon === 'identicon';
     },
 
     async fakeResponses(
@@ -85,8 +97,7 @@ Sitemap: {sitemap_url}
         presetOverride?: string | null,
     ): Promise<FakeResponseSpec[]> {
         void ctx;
-        const p = presetFor(websiteSlug, presetOverride);
-        if (p.favicon === 'none') {
+        if (!websiteHasFavicon(config, { slug: websiteSlug, fingerprint_preset: presetOverride })) {
             // Some hand-built sites just never uploaded a favicon —
             // mirror that by not shipping one. Browser shows the
             // default question-mark icon, real human pattern.

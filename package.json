@@ -13,6 +13,8 @@
     "preview": "astro preview",
     "preview:static": "node scripts/preview-site.mjs",
     "test": "node --test --experimental-strip-types tests/*.test.ts",
+    "check:head": "node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/check-head.ts",
+    "check:crawlers": "node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/crawler-check.ts",
     "astro": "astro"
   },
   "dependencies": {

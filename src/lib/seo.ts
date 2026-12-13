@@ -292,6 +292,29 @@ export interface SeoExtras {
     extraLinks?: Array<{ rel: string; href: string; type?: string; title?: string }>;
 }
 
+/** The directive the large image previews of Discover depend on. */
+export const LARGE_IMAGE_PREVIEW = 'max-image-preview:large';
+
+export function isRobotsMeta(meta: { name?: string }): boolean {
+    return (meta.name ?? '').trim().toLowerCase() === 'robots';
+}
+
+/**
+ * The page's single robots meta. A noindex page says only that, and a
+ * theme's own robots line (the one a Yoast install prints) never rides
+ * along to contradict it. An indexable page always allows the large
+ * image preview: it keeps the theme's line when that line carries the
+ * directive, and gets the bare directive otherwise.
+ */
+export function resolveRobotsContent(isNoindex: boolean, extras?: SeoExtras): string {
+    if (isNoindex) {
+        return 'noindex, follow';
+    }
+    const themeLine = extras?.extraMeta?.find(isRobotsMeta)?.content ?? '';
+
+    return themeLine.toLowerCase().includes(LARGE_IMAGE_PREVIEW) ? themeLine : LARGE_IMAGE_PREVIEW;
+}
+
 /**
  * Build Person nodes for the JSON-LD Article.author field. Picks
  * the active locale's translation for each byline author and

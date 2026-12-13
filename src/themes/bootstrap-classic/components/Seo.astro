@@ -18,9 +18,10 @@ interface Props {
     noindex?: boolean;
     availableLocales?: AvailableLocale[];
     canonicalUrl?: string;
+    image?: string | null;
 }
 
-const extras = getAntiFootprint('basic').seoExtras(
+const extras = getAntiFootprint('bootstrap-classic').seoExtras(
     Astro.locals.tenant.website.slug,
     Astro.locals.tenant.website.fingerprint_preset,
 );

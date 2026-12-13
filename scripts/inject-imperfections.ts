@@ -21,7 +21,7 @@
  * Things this script DOES NOT touch:
  *   - alt attributes (real SEO impact)
  *   - width / height (real CLS impact)
- *   - canonical, og:*, hreflang (already varied via the seo-tier)
+ *   - canonical, og:*, hreflang (plumbing, checked by the head guard)
  *   - structure / semantic HTML
  *
  * Runs after `purge-css` so the imperfections survive the chain.

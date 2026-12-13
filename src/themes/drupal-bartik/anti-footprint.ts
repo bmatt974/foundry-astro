@@ -7,6 +7,7 @@
  * varies loosely between real sites (exact Drupal point version,
  * theme-color value, apple-touch-icon flag, favicon path style).
  */
+import { websiteHasFavicon } from '../../lib/anti-footprint/favicon.ts';
 import { makeIdenticon, pickFromList } from '../../lib/anti-footprint/util.ts';
 import type {
     FakeResponseContext,
@@ -224,13 +225,19 @@ Sitemap: {sitemap_url}
             extraMeta.push({ name: 'theme-color', content: themeColor });
         }
 
-        const extraLinks: NonNullable<SeoExtras['extraLinks']> = [
-            { rel: 'icon', href: faviconHref },
-        ];
-        if (shortcutIcon) extraLinks.push({ rel: 'shortcut icon', href: faviconHref });
-        if (appleTouchIcon) extraLinks.push({ rel: 'apple-touch-icon', href: '/apple-touch-icon.png' });
+        const hasFavicon = websiteHasFavicon(config, { slug: websiteSlug, fingerprint_preset: presetOverride });
+        const extraLinks: NonNullable<SeoExtras['extraLinks']> = [];
+        if (hasFavicon) extraLinks.push({ rel: 'icon', href: faviconHref });
+        if (hasFavicon && shortcutIcon) extraLinks.push({ rel: 'shortcut icon', href: faviconHref });
+        if (hasFavicon && appleTouchIcon) extraLinks.push({ rel: 'apple-touch-icon', href: '/apple-touch-icon.png' });
 
         return { extraMeta, extraLinks };
+    },
+
+    // Every preset of this theme ships an icon: the core droplet or
+    // an uploaded one.
+    presetHasFavicon(): boolean {
+        return true;
     },
 
     async fakeResponses(
@@ -241,6 +248,10 @@ Sitemap: {sitemap_url}
         const p = presetFor(websiteSlug, presetOverride);
         const appleTouchIcon = pickFromList(APPLE_TOUCH_POOL, `${websiteSlug}:appletouch`);
         const out: FakeResponseSpec[] = [];
+
+        if (!websiteHasFavicon(config, { slug: websiteSlug, fingerprint_preset: presetOverride })) {
+            return out;
+        }
 
         if (p.favicon === 'droplet') {
             const droplet = await ctx.loadAsset('drupal-core-favicon.ico');
