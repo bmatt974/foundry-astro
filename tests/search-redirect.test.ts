@@ -112,7 +112,13 @@ function mockSearchWorld(options: {
 }
 
 function clickArgs(href: string, init?: RequestInit): { request: Request; url: URL } {
-    return { request: new Request(href, init), url: new URL(href) };
+    // A browser agent unless the test names one: a request with no
+    // agent is refused like a crawler.
+    const headers = new Headers(init?.headers);
+    if (!headers.has('user-agent')) {
+        headers.set('user-agent', 'Mozilla/5.0 Chrome/124.0.0.0 Safari/537.36');
+    }
+    return { request: new Request(href, { ...init, headers }), url: new URL(href) };
 }
 
 test('search click: 302 to the golden URL, subid == beacon click_id, search context attributed', async () => {

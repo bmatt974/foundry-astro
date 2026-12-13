@@ -15,6 +15,8 @@ import {
     generateClickUlid,
     getVisitorCountry,
     injectSubId,
+    isAssistantUa,
+    isCrawlerUa,
     loadLinkMap,
     affiliateHref,
     parseClickZone,
@@ -51,9 +53,15 @@ async function withFakeFetch(
 }
 
 /** `redirectClick` takes the request plus its pre-parsed URL (the
- *  middleware hands over `context.url`) — build both from one href. */
+ *  middleware hands over `context.url`) — build both from one href.
+ *  A browser agent is set unless the test names one: a request with no
+ *  agent is refused like a crawler. */
 function clickArgs(href: string, init?: RequestInit): { request: Request; url: URL } {
-    return { request: new Request(href, init), url: new URL(href) };
+    const headers = new Headers(init?.headers);
+    if (!headers.has('user-agent')) {
+        headers.set('user-agent', 'Mozilla/5.0 Chrome/124.0.0.0 Safari/537.36');
+    }
+    return { request: new Request(href, { ...init, headers }), url: new URL(href) };
 }
 
 // ──────────────────────────────────────────────
@@ -426,22 +434,162 @@ test('loadLinkMap: rejects malformed payloads on cold start', async () => {
 // parseUaFamily — best-effort browser bucketing for the dashboard
 // ──────────────────────────────────────────────
 
-test('parseUaFamily: buckets real-traffic UA strings into families', () => {
-    const cases: Array<[ua: string | null, family: string | null]> = [
-        ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36', 'Chrome'],
-        ['Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1', 'Safari'],
-        ['Mozilla/5.0 (X11; Linux x86_64; rv:125.0) Gecko/20100101 Firefox/125.0', 'Firefox'],
-        // Edge ships a Chrome token — Edge must win the match order.
-        ['Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36 Edg/124.0.0.0', 'Edge'],
-        ['Googlebot/2.1 (+http://www.google.com/bot.html)', 'Bot'],
-        ['AhrefsBot/7.0', 'Bot'],
-        // The long tail rolls up into "Other"; a missing UA stays null.
-        ['curl/8.7.1', 'Other'],
-        [null, null],
-    ];
-    for (const [ua, family] of cases) {
-        assert.equal(parseUaFamily(ua), family, String(ua));
+/** Declared crawlers, fetchers and HTTP libraries. Several ship
+ *  browser tokens (`Chrome/`, `Safari/`), which is why the crawler test
+ *  has to run before the browser buckets. */
+const CRAWLER_AGENTS: Record<string, string> = {
+    googlebotDesktop: 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Googlebot/2.1; +http://www.google.com/bot.html) Chrome/131.0.0.0 Safari/537.36',
+    googlebotMobile: 'Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+    bingbot: 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm) Chrome/116.0.1938.76 Safari/537.36',
+    googlebotLegacy: 'Googlebot/2.1 (+http://www.google.com/bot.html)',
+    adsbot: 'AdsBot-Google (+http://www.google.com/adsbot.html)',
+    ahrefs: 'AhrefsBot/7.0',
+    baidu: 'Mozilla/5.0 (compatible; Baiduspider/2.0; +http://www.baidu.com/search/spider.html)',
+    yahoo: 'Mozilla/5.0 (compatible; Yahoo! Slurp; http://help.yahoo.com/help/us/ysearch/slurp)',
+    yeti: 'Mozilla/5.0 (compatible; Yeti/1.1; +https://naver.me/spd)',
+    headless: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/124.0.0.0 Safari/537.36',
+    // Indexing and training agents of the assistant vendors.
+    gptbot: 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.2; +https://openai.com/gptbot)',
+    oaiSearchBot: 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; OAI-SearchBot/1.0; +https://openai.com/searchbot)',
+    claudeBot: 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ClaudeBot/1.0; +claudebot@anthropic.com)',
+    claudeWeb: 'Mozilla/5.0 (compatible; Claude-Web/1.0; +http://www.anthropic.com)',
+    anthropicAi: 'Mozilla/5.0 (compatible; anthropic-ai/1.0; +http://www.anthropic.com)',
+    perplexityBot: 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; PerplexityBot/1.0; +https://perplexity.ai/perplexitybot)',
+    metaExternalAgent: 'meta-externalagent/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler)',
+    metaWebIndexer: 'meta-webindexer/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler)',
+    metaExternalAds: 'meta-externalads/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler)',
+    metaWebIndexerBare: 'meta-webindexer/1.1',
+    metaExternalAdsBare: 'meta-externalads/1.1',
+    mistralIndex: 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; MistralAI-Index/1.0; +https://docs.mistral.ai/robots)',
+    mistralTraining: 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; MistralAI-Training/1.0; +https://docs.mistral.ai/robots)',
+    duckAssist: 'Mozilla/5.0 (compatible; DuckAssistBot/1.2; +http://duckduckgo.com/duckassistbot.html)',
+    curlThenAssistant: 'curl/8.7.1 ChatGPT-User',
+    cohere: 'cohere-ai',
+    // The literal forms the vendors document (Meta's reference is a RELATIVE path).
+    gptbotDocumented: 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; GPTBot/1.4; +https://openai.com/gptbot',
+    oaiSearchBotDocumented: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36; compatible; OAI-SearchBot/1.4; +https://openai.com/searchbot',
+    oaiSearchBotRobotsFetch: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36; compatible; OAI-SearchBot/1.4; robots.txt; +https://openai.com/searchbot',
+    oaiAdsBotDocumented: 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; OAI-AdsBot/1.0; +https://openai.com/adsbot',
+    perplexityBotDocumented: 'Mozilla/5.0 (compatible; PerplexityBot/1.0; +https://perplexity.ai/perplexitybot)',
+    metaExternalAgentDocumented: 'meta-externalagent/1.1 (+/documentation/sharing/webmasters/web-crawlers)',
+    metaWebIndexerDocumented: 'meta-webindexer/1.1 (+/documentation/sharing/webmasters/web-crawlers)',
+    metaExternalAdsDocumented: 'meta-externalads/1.1 (+/documentation/sharing/webmasters/web-crawlers)',
+    // A crawler token outside the reference still wins over the assistant token.
+    fetcherWithCrawlerToken: 'meta-externalfetcher/1.1 Scrapy-crawler (+/documentation/sharing/webmasters/web-crawlers)',
+    // An assistant token next to a crawler token, inside a URL or
+    // inside another word: still a crawler.
+    gptbotAssistantInUrl: 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.2; +https://openai.com/ChatGPT-User)',
+    gptbotAssistantSecondToken: 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.2; ChatGPT-User/1.0; +https://openai.com/gptbot)',
+    assistantInsideAnotherWord: 'NotChatGPT-UserBot/1.0',
+    curlAssistantInUrl: 'curl/8.7.1 (+https://example.test/Claude-User)',
+    // Link-preview fetchers.
+    facebook: 'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)',
+    whatsappPreview: 'WhatsApp/2.23.20.0 A',
+    viberPreview: 'Viber/21.5.0.3',
+    skypePreview: 'Mozilla/5.0 (Windows NT 6.1; WOW64) SkypeUriPreview Preview/0.5',
+    slackImgProxy: 'Slack-ImgProxy (+https://api.slack.com/robots)',
+    embedly: 'Mozilla/5.0 (compatible; Embedly/0.2; +http://support.embed.ly/)',
+    iframely: 'Iframely/1.3.1 (+https://iframely.com/docs/about)',
+    // Google agents with no crawler word.
+    googleSafety: 'Google-Safety',
+    googleWebPreview: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Google Web Preview',
+    googlePageRenderer: 'Mozilla/5.0 (Linux; Android 8.0; Pixel 2 Build/OPD3.170816.012; Google-PageRenderer) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
+    googleSiteVerification: 'Mozilla/5.0 (compatible; Google-Site-Verification/1.0)',
+    googleFavicon: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/49.0.2623.75 Safari/537.36 Google Favicon',
+    googleProducer: 'GoogleProducer; (+https://developers.google.com/search/docs/crawling-indexing/google-producer)',
+    // Bare HTTP libraries.
+    curl: 'curl/8.7.1',
+    pythonRequests: 'python-requests/2.32.3',
+    goHttp: 'Go-http-client/2.0',
+    apacheHttpClient: 'Apache-HttpClient/4.5.14 (Java/17.0.9)',
+    ruby: 'Ruby',
+    faraday: 'Faraday v2.9.0',
+    php: 'PHP/8.3.4',
+    dalvik: 'Dalvik/2.1.0 (Linux; U; Android 13; Pixel 7 Build/TQ3A.230901.001)',
+    postman: 'PostmanRuntime/7.37.3',
+};
+
+/** Assistants fetching for a person: served like a visitor, counted
+ *  apart. Note the crawler words in their documentation URLs. */
+const ASSISTANT_AGENTS: Record<string, string> = {
+    chatgptUser: 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot',
+    claudeUser: 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-User/1.0; +Claude-User@anthropic.com)',
+    perplexityUser: 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Perplexity-User/1.0; +https://perplexity.ai/perplexity-user)',
+    metaExternalFetcher: 'meta-externalfetcher/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler)',
+    metaExternalFetcherBare: 'meta-externalfetcher/1.1',
+    // The literal forms the vendors document.
+    metaExternalFetcherDocumented: 'meta-externalfetcher/1.1 (+/documentation/sharing/webmasters/web-crawlers)',
+    perplexityUserDocumented: 'Mozilla/5.0 (compatible; Perplexity-User/1.0; +https://perplexity.ai/perplexity-user)',
+    mistralUser: 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; MistralAI-User/1.0; +https://docs.mistral.ai/robots)',
+};
+
+/** Visitors, in-app webviews included: the revenue side. */
+const BROWSER_AGENTS: Record<string, [ua: string, family: string]> = {
+    chrome: ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36', 'Chrome'],
+    safari: ['Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1', 'Safari'],
+    firefox: ['Mozilla/5.0 (X11; Linux x86_64; rv:125.0) Gecko/20100101 Firefox/125.0', 'Firefox'],
+    // Edge ships a Chrome token — Edge must win the match order.
+    edge: ['Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36 Edg/124.0.0.0', 'Edge'],
+    edgeAndroid: ['Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36 EdgA/124.0.2478.62', 'Edge'],
+    edgeIos: ['Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 EdgiOS/124.0.2478.50 Mobile/15E148 Safari/605.1.15', 'Edge'],
+    chromeIos: ['Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/124.0.6367.88 Mobile/15E148 Safari/604.1', 'Chrome'],
+    opera: ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 OPR/110.0.0.0', 'Opera'],
+    // A phone brand ending in "bot": a visitor, not a crawler.
+    cubotPhone: ['Mozilla/5.0 (Linux; Android 13; CUBOT NOTE 21) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/25.0 Chrome/121.0.0.0 Mobile Safari/537.36', 'Chrome'],
+    // In-app webviews.
+    facebookIos: ['Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [FBAN/FBIOS;FBAV/450.0.0.38.108]', 'Other'],
+    facebookAndroid: ['Mozilla/5.0 (Linux; Android 13; SM-S918B Build/TP1A.220624.014; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/124.0.6367.82 Mobile Safari/537.36 [FB_IAB/FB4A;FBAV/461.0.0.37.85;]', 'Chrome'],
+    instagramIos: ['Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 325.0.0.34.90 (iPhone15,2; iOS 17_4; en_US; en; scale=3.00; 1179x2556; 583949379)', 'Other'],
+    instagramAndroid: ['Mozilla/5.0 (Linux; Android 13; SM-S918B Build/TP1A.220624.014; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0.6099.230 Mobile Safari/537.36 Instagram 314.0.0.20.114 Android (33/13; 450dpi; 1080x2115; samsung; SM-S918B; dm3q; qcom; en_US; 554218484)', 'Chrome'],
+    tiktokIos: ['Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 musical_ly_33.8.0 JsSdk/2.0 NetType/WIFI Channel/App Store ByteLocale/en Region/US isDarkMode/0 WKWebView/1 BytedanceWebview/d8a21c6', 'Other'],
+    tiktokAndroid: ['Mozilla/5.0 (Linux; Android 13; Pixel 7 Build/TQ3A.230901.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0.6099.144 Mobile Safari/537.36 trill_2023109050 JsSdk/1.0 NetType/WIFI Channel/googleplay AppName/musical_ly app_version/31.9.5 ByteLocale/en ByteFullLocale/en Region/US BytedanceWebview/d8a21c6', 'Chrome'],
+    googleAppIos: ['Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) GSA/309.0.612106907 Mobile/15E148 Safari/604.1', 'Safari'],
+    googleAppAndroid: ['Mozilla/5.0 (Linux; Android 13; Pixel 7 Build/TQ3A.230901.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/124.0.6367.82 Mobile Safari/537.36 GSA/15.16.37.28.arm64', 'Chrome'],
+    // The app token ENDS the agent: a visitor, unlike the `WhatsApp/…` preview fetcher.
+    whatsappInApp: ['Mozilla/5.0 (Linux; Android 13; Pixel 7 Build/TQ3A.230901.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0.0.0 Mobile Safari/537.36 WhatsApp/2.24.1.6', 'Chrome'],
+    viberInApp: ['Mozilla/5.0 (Linux; Android 13; Pixel 7 Build/TQ3A.230901.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0.0.0 Mobile Safari/537.36 Viber/21.5.0.3', 'Chrome'],
+    snapchatInApp: ['Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Snapchat/12.80.0.33 (like Safari/8617.2.4.10.8, panda)', 'Safari'],
+};
+
+test('parseUaFamily: every declared crawler is a Bot, browser tokens or not', () => {
+    for (const [name, ua] of Object.entries(CRAWLER_AGENTS)) {
+        assert.equal(isCrawlerUa(ua), true, name);
+        assert.equal(isAssistantUa(ua), false, name);
+        assert.equal(parseUaFamily(ua), 'Bot', name);
     }
+});
+
+test('parseUaFamily: an assistant acting for a person is an Assistant, not a crawler', () => {
+    for (const [name, ua] of Object.entries(ASSISTANT_AGENTS)) {
+        assert.equal(isAssistantUa(ua), true, name);
+        assert.equal(isCrawlerUa(ua), false, name);
+        assert.equal(parseUaFamily(ua), 'Assistant', name);
+    }
+});
+
+test('parseUaFamily: buckets real-traffic UA strings into families', () => {
+    for (const [name, [ua, family]] of Object.entries(BROWSER_AGENTS)) {
+        assert.equal(isCrawlerUa(ua), false, name);
+        assert.equal(isAssistantUa(ua), false, name);
+        assert.equal(parseUaFamily(ua), family, name);
+    }
+});
+
+test('parseUaFamily: an assistant token inside another word or a URL makes no assistant', () => {
+    // No crawler token either: plain unknown agents, served as visitors.
+    for (const ua of ['MyChatGPT-User/1.0', 'ChatGPT-Users/1.0', 'Agent/1.0 (+https://example.test/Perplexity-User)']) {
+        assert.equal(isAssistantUa(ua), false, ua);
+        assert.equal(parseUaFamily(ua), 'Other', ua);
+    }
+});
+
+test('parseUaFamily: a missing agent is neither a family nor a crawler', () => {
+    assert.equal(parseUaFamily(null), null);
+    assert.equal(parseUaFamily(''), null);
+    assert.equal(isCrawlerUa(null), false);
+    assert.equal(isCrawlerUa(''), false);
+    assert.equal(isAssistantUa(null), false);
+    assert.equal(parseUaFamily('SomeUnknownAgent/1.0'), 'Other');
 });
 
 // ──────────────────────────────────────────────
@@ -881,4 +1029,155 @@ test('parseClickZone / parseBlockId: anything unknown is no zone, no block', () 
     assert.equal(parseBlockId('4x2'), null);
     assert.equal(parseBlockId('-1'), null);
     assert.equal(parseBlockId(null), null);
+});
+
+// ─── Redirector closed to crawlers ───────────────────────────────
+
+/** Counts every outgoing fetch on top of a mocked world: a refused
+ *  crawler must trigger none (no map load, no beacon). */
+function countFetches(): { count: number } {
+    const counter = { count: 0 };
+    const mocked = globalThis.fetch;
+    globalThis.fetch = ((...args: Parameters<typeof fetch>) => {
+        counter.count++;
+        return mocked(...args);
+    }) as typeof fetch;
+    return counter;
+}
+
+test('redirectClick: a declared crawler gets an empty 403, no click id, no beacon, no partner address', async () => {
+    for (const [name, ua] of Object.entries(CRAWLER_AGENTS)) {
+        const world = mockRedirectWorld(redirectMap());
+        const fetches = countFetches();
+        try {
+            const response = await redirectClick({
+                code: 'abc123def456',
+                ...clickArgs('https://site-a.test/go/abc123def456?p=comparison_table', {
+                    headers: { 'user-agent': ua, 'cf-ipcountry': 'US' },
+                }),
+                waitUntil: (promise) => world.waitUntilCalls.push(promise),
+            });
+
+            assert.equal(response.status, 403, name);
+            assert.equal(response.headers.get('Location'), null, name);
+            assert.equal(await response.text(), '', name);
+            assert.equal(response.headers.get('X-Robots-Tag'), 'noindex, nofollow', name);
+            assert.equal(response.headers.get('Cache-Control'), 'no-store', name);
+            assert.equal(world.beacons.length, 0, name);
+            assert.equal(world.waitUntilCalls.length, 0, name);
+            assert.equal(fetches.count, 0, `${name}: nothing is loaded or sent`);
+        } finally {
+            world.restore();
+        }
+    }
+});
+
+test('redirectClick: a crawler gets the same 403 for an unknown code and with no link map', async () => {
+    for (const map of [redirectMap(), null]) {
+        const world = mockRedirectWorld(map);
+        try {
+            const response = await redirectClick({
+                code: 'unknown00000',
+                ...clickArgs('https://site-a.test/go/unknown00000', {
+                    headers: { 'user-agent': CRAWLER_AGENTS.googlebotDesktop },
+                }),
+            });
+            assert.equal(response.status, 403);
+            assert.equal(response.headers.get('X-Robots-Tag'), 'noindex, nofollow');
+        } finally {
+            world.restore();
+        }
+    }
+});
+
+test('redirectClick: visitors and assistants keep the 302 and the click, tagged noindex, nofollow', async () => {
+    const served: Array<[name: string, ua: string, family: string]> = [
+        ...Object.entries(BROWSER_AGENTS).map(([name, [ua, family]]) => [name, ua, family] as [string, string, string]),
+        ...Object.entries(ASSISTANT_AGENTS).map(([name, ua]) => [name, ua, 'Assistant'] as [string, string, string]),
+    ];
+    for (const [name, ua, family] of served) {
+        const world = mockRedirectWorld(redirectMap());
+        try {
+            const response = await redirectClick({
+                code: 'abc123def456',
+                ...clickArgs('https://site-a.test/go/abc123def456?p=cta', {
+                    headers: { 'user-agent': ua },
+                }),
+            });
+
+            assert.equal(response.status, 302, name);
+            const location = response.headers.get('Location') ?? '';
+            assert.ok(location.startsWith('https://partner.test/?pid=P00123&subid='), name);
+            assert.equal(response.headers.get('Referrer-Policy'), 'origin', name);
+            assert.equal(response.headers.get('Cache-Control'), 'no-store', name);
+            assert.equal(response.headers.get('X-Robots-Tag'), 'noindex, nofollow', name);
+            assert.equal(world.beacons.length, 1, name);
+            assert.equal(world.beacons[0].ua_family, family, name);
+            assert.equal(world.beacons[0].click_id, location.split('subid=')[1], name);
+        } finally {
+            world.restore();
+        }
+    }
+});
+
+test('redirectClick: a request with no agent, or an empty one, is refused like a crawler', async () => {
+    const agentless: Array<[name: string, headers: Record<string, string>]> = [
+        ['no header', {}],
+        ['empty header', { 'user-agent': '' }],
+        ['blank header', { 'user-agent': '   ' }],
+    ];
+    for (const [name, headers] of agentless) {
+        const world = mockRedirectWorld(redirectMap());
+        const fetches = countFetches();
+        try {
+            const href = 'https://site-a.test/go/abc123def456?p=cta';
+            const response = await redirectClick({
+                code: 'abc123def456',
+                request: new Request(href, { headers }),
+                url: new URL(href),
+                waitUntil: (promise) => world.waitUntilCalls.push(promise),
+            });
+
+            assert.equal(response.status, 403, name);
+            assert.equal(response.headers.get('Location'), null, name);
+            assert.equal(await response.text(), '', name);
+            assert.equal(response.headers.get('X-Robots-Tag'), 'noindex, nofollow', name);
+            assert.equal(response.headers.get('Cache-Control'), 'no-store', name);
+            assert.equal(world.beacons.length, 0, name);
+            assert.equal(world.waitUntilCalls.length, 0, name);
+            assert.equal(fetches.count, 0, `${name}: nothing is loaded or sent`);
+        } finally {
+            world.restore();
+        }
+    }
+});
+
+test('redirectClick: 404 and 503 answers carry the tag too', async () => {
+    const served = mockRedirectWorld(redirectMap());
+    try {
+        const response = await redirectClick({
+            code: 'unknown00000',
+            ...clickArgs('https://site-a.test/go/unknown00000', {
+                headers: { 'user-agent': BROWSER_AGENTS.chrome[0] },
+            }),
+        });
+        assert.equal(response.status, 404);
+        assert.equal(response.headers.get('X-Robots-Tag'), 'noindex, nofollow');
+    } finally {
+        served.restore();
+    }
+
+    const down = mockRedirectWorld(null);
+    try {
+        const response = await redirectClick({
+            code: 'abc123def456',
+            ...clickArgs('https://site-a.test/go/abc123def456', {
+                headers: { 'user-agent': BROWSER_AGENTS.chrome[0] },
+            }),
+        });
+        assert.equal(response.status, 503);
+        assert.equal(response.headers.get('X-Robots-Tag'), 'noindex, nofollow');
+    } finally {
+        down.restore();
+    }
 });
