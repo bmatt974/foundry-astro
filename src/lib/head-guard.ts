@@ -292,10 +292,11 @@ function isCrawlerMeta(name: string): boolean {
  */
 export function noindexMetaNames(parsed: ParsedHead): string[] {
     return parsed.tags
-        .filter((tag) => tag.name === 'meta'
-            && isCrawlerMeta((tag.attrs.name ?? '').trim().toLowerCase())
-            && (tag.attrs.content ?? '').split(',').some((directive) => ['noindex', 'none'].includes(directive.trim().toLowerCase())))
-        .map((tag) => (tag.attrs.name as string).trim().toLowerCase());
+        .filter((tag) => tag.name === 'meta')
+        .map((tag) => ({ name: (tag.attrs.name ?? '').trim().toLowerCase(), content: tag.attrs.content ?? '' }))
+        .filter(({ name, content }) => isCrawlerMeta(name)
+            && content.split(',').some((directive) => ['noindex', 'none'].includes(directive.trim().toLowerCase())))
+        .map(({ name }) => name);
 }
 
 function pathOf(value: string): string {
@@ -371,17 +372,16 @@ export function refusals(violations: HeadViolation[]): HeadViolation[] {
 export function checkHead(html: string, expectations: HeadExpectations): HeadViolation[] {
     const parsed = parseHead(html);
     const violations: HeadViolation[] = [];
+    const refuse = (rule: HeadRule, message: string): void => {
+        violations.push({ rule, message, severity: 'refuse' });
+    };
 
     // Read in the raw document, comments included: a verification code
     // left in a commented-out tag is as readable as a live one.
     for (const tag of scanTags(html, ['meta'])) {
         const name = (tag.attrs.name ?? '').trim().toLowerCase();
         if (VERIFICATION_META_NAMES.includes(name)) {
-            violations.push({
-                rule: 'verification',
-                message: `search-console verification meta "${name}" in the page: verify through a DNS record`,
-                severity: 'refuse',
-            });
+            refuse('verification', `search-console verification meta "${name}" in the page: verify through a DNS record`);
         }
     }
 
@@ -390,17 +390,13 @@ export function checkHead(html: string, expectations: HeadExpectations): HeadVio
     }
 
     if (!parsed.hasHead) {
-        violations.push({ rule: 'head', message: 'no <head> element', severity: 'refuse' });
+        refuse('head', 'no <head> element');
         return violations;
     }
 
     if (expectations.hasFavicon && faviconHrefs(parsed).length === 0) {
-        violations.push({ rule: 'favicon', message: 'no <link rel="icon"> with an href', severity: 'refuse' });
+        refuse('favicon', 'no <link rel="icon"> with an href');
     }
-
-    const refuse = (rule: HeadRule, message: string): void => {
-        violations.push({ rule, message, severity: 'refuse' });
-    };
 
     const robots = robotsMetas(parsed.tags);
     const directives = robotsDirectives(parsed.tags);
@@ -472,7 +468,7 @@ export function checkHead(html: string, expectations: HeadExpectations): HeadVio
     }
 
     if (expectations.hasFeed && feedHrefs(parsed).length === 0) {
-        violations.push({ rule: 'feed', message: 'the website has a feed but the page does not link it', severity: 'refuse' });
+        refuse('feed', 'the website has a feed but the page does not link it');
     }
 
     return violations;

@@ -32,6 +32,7 @@ import {
     parseHead,
     refusals,
     type HeadViolation,
+    type ParsedHead,
 } from './head-guard.ts';
 import { normalisePagePath, type HeadPayload } from './head-payload.ts';
 
@@ -189,11 +190,12 @@ export async function checkBuildDirectory(root: string, expectations: BuildExpec
     const localTarget = (reference: string, pageFile: string): string | null => {
         let pathname = reference;
         if (/^[a-z][a-z0-9+.-]*:/i.test(reference) || reference.startsWith('//')) {
-            const host = absoluteHttpHost(reference.startsWith('//') ? `https:${reference}` : reference);
+            const absolute = reference.startsWith('//') ? `https:${reference}` : reference;
+            const host = absoluteHttpHost(absolute);
             if (host === null || !ownHosts.includes(host)) {
                 return null;
             }
-            pathname = new URL(reference.startsWith('//') ? `https:${reference}` : reference).pathname;
+            pathname = new URL(absolute).pathname;
         }
         try {
             pathname = decodeURIComponent(pathname.split(/[?#]/)[0]);
@@ -219,7 +221,16 @@ export async function checkBuildDirectory(root: string, expectations: BuildExpec
         }
     };
 
-    const pages: { file: string; html: string; indexable: boolean; kind: BuildRoute['kind'] | 'not-found'; host: string | undefined }[] = [];
+    const pages: {
+        file: string;
+        name: string;
+        pagePath: string;
+        html: string;
+        parsed: ParsedHead;
+        indexable: boolean;
+        kind: BuildRoute['kind'] | 'not-found';
+        host: string | undefined;
+    }[] = [];
     const feedFiles: string[] = [];
     const written = new Set<string>();
 
@@ -243,10 +254,12 @@ export async function checkBuildDirectory(root: string, expectations: BuildExpec
         }
 
         const html = await fs.readFile(file, 'utf-8');
-        const isDocument = isHtmlDocument(html);
+        const parsed = isHtmlDocument(html) ? parseHead(html) : null;
+        const isDocument = parsed !== null;
         const pagePath = normalisePagePath(name);
         const route = name === '404.html' ? undefined : routeAt(pagePath);
-        const isStub = isDocument && isRedirectStub(parseHead(html), pagePath, route?.hostname ?? ownHosts[0]);
+        const host = route?.hostname ?? ownHosts[0];
+        const isStub = parsed !== null && isRedirectStub(parsed, pagePath, host);
         written.add(pagePath);
 
         if (name !== '404.html' && (route === undefined || route.kind === 'redirect')) {
@@ -272,7 +285,7 @@ export async function checkBuildDirectory(root: string, expectations: BuildExpec
             continue;
         }
 
-        if (!isDocument) {
+        if (parsed === null) {
             report.failures.push({ file: name, violations: [refuse('coverage', 'the output of this route is not an HTML document (a fragment or an error text)')] });
             continue;
         }
@@ -280,7 +293,7 @@ export async function checkBuildDirectory(root: string, expectations: BuildExpec
             report.failures.push({ file: name, violations: [refuse('coverage', 'the output of this route is a redirect stub, the CMS lists a page')] });
             continue;
         }
-        pages.push({ file, html, indexable: route?.indexable ?? false, kind: route?.kind ?? 'not-found', host: route?.hostname ?? ownHosts[0] });
+        pages.push({ file, name, pagePath, html, parsed, indexable: route?.indexable ?? false, kind: route?.kind ?? 'not-found', host });
     }
 
     for (const route of pageRoutes) {
@@ -292,7 +305,7 @@ export async function checkBuildDirectory(root: string, expectations: BuildExpec
         }
     }
 
-    const linksFeed = pages.some((page) => feedHrefs(parseHead(page.html)).length > 0);
+    const linksFeed = pages.some((page) => feedHrefs(page.parsed).length > 0);
     report.hasFeed = feedFiles.length > 0 || linksFeed;
     if (feedFiles.length > 0 && !linksFeed) {
         report.failures.push({
@@ -306,19 +319,18 @@ export async function checkBuildDirectory(root: string, expectations: BuildExpec
      * under `fr/`, the root feeds elsewhere. Linking any ONE of them is
      * enough. Empty when no shipped feed covers the page.
      */
+    const feeds = feedFiles.map((feed) => ({ feed, dir: path.posix.dirname(feed) }));
     const feedsFor = (pageName: string): string[] => {
-        const covering = feedFiles.filter((feed) => path.posix.dirname(feed) === '.' || pageName.startsWith(`${path.posix.dirname(feed)}/`));
-        const nearest = covering.map((feed) => path.posix.dirname(feed)).sort((x, y) => y.length - x.length)[0];
-        return covering.filter((feed) => path.posix.dirname(feed) === nearest);
+        const covering = feeds.filter(({ dir }) => dir === '.' || pageName.startsWith(`${dir}/`));
+        const nearest = covering.map(({ dir }) => dir).sort((x, y) => y.length - x.length)[0];
+        return covering.filter(({ dir }) => dir === nearest).map(({ feed }) => feed);
     };
 
     let contentPages = 0;
     let contentPagesWarning = 0;
 
     for (const page of pages) {
-        const name = relative(page.file);
-        const parsed = parseHead(page.html);
-        const pagePath = normalisePagePath(name);
+        const { name, pagePath, parsed } = page;
         const violations = checkHead(page.html, {
             indexable: page.indexable,
             pagePath,
