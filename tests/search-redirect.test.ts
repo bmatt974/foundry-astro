@@ -111,12 +111,14 @@ function mockSearchWorld(options: {
     return world;
 }
 
+const BROWSER_UA = 'Mozilla/5.0 Chrome/124.0.0.0 Safari/537.36';
+
 function clickArgs(href: string, init?: RequestInit): { request: Request; url: URL } {
     // A browser agent unless the test names one: a request with no
     // agent is refused like a crawler.
     const headers = new Headers(init?.headers);
     if (!headers.has('user-agent')) {
-        headers.set('user-agent', 'Mozilla/5.0 Chrome/124.0.0.0 Safari/537.36');
+        headers.set('user-agent', BROWSER_UA);
     }
     return { request: new Request(href, { ...init, headers }), url: new URL(href) };
 }
@@ -130,7 +132,7 @@ test('search click: 302 to the golden URL, subid == beacon click_id, search cont
                 'https://site-a.test/go/srchot001aaa?d=Rome&ci=2026-10-10&co=2026-10-12&a=2&ca=4,9&r=1&p=meta_search',
                 {
                     headers: {
-                        'user-agent': 'Mozilla/5.0 Chrome/124.0.0.0 Safari/537.36',
+                        'user-agent': BROWSER_UA,
                         referer: 'https://site-a.test/fr/le-colisee?utm=x',
                         'cf-ipcountry': 'FR',
                     },

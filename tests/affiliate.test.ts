@@ -52,6 +52,8 @@ async function withFakeFetch(
     }
 }
 
+const BROWSER_UA = 'Mozilla/5.0 Chrome/124.0.0.0 Safari/537.36';
+
 /** `redirectClick` takes the request plus its pre-parsed URL (the
  *  middleware hands over `context.url`) — build both from one href.
  *  A browser agent is set unless the test names one: a request with no
@@ -59,7 +61,7 @@ async function withFakeFetch(
 function clickArgs(href: string, init?: RequestInit): { request: Request; url: URL } {
     const headers = new Headers(init?.headers);
     if (!headers.has('user-agent')) {
-        headers.set('user-agent', 'Mozilla/5.0 Chrome/124.0.0.0 Safari/537.36');
+        headers.set('user-agent', BROWSER_UA);
     }
     return { request: new Request(href, { ...init, headers }), url: new URL(href) };
 }
@@ -755,7 +757,7 @@ test('redirectClick: 302 whose subid equals the beacon click_id, placement strip
             code: 'abc123def456',
             ...clickArgs('https://site-a.test/go/abc123def456?p=comparison_table&b=42&z=title', {
                 headers: {
-                    'user-agent': 'Mozilla/5.0 Chrome/124.0.0.0 Safari/537.36',
+                    'user-agent': BROWSER_UA,
                     referer: 'https://site-a.test/fr/le-colisee?utm=x',
                 },
             }),
@@ -1045,6 +1047,19 @@ function countFetches(): { count: number } {
     return counter;
 }
 
+/** The refusal a crawler and an agentless request share: an empty 403,
+ *  nothing loaded, nothing minted, nothing sent. */
+async function assertRefused(response: Response, world: RedirectHarness, fetches: { count: number }, name: string): Promise<void> {
+    assert.equal(response.status, 403, name);
+    assert.equal(response.headers.get('Location'), null, name);
+    assert.equal(await response.text(), '', name);
+    assert.equal(response.headers.get('X-Robots-Tag'), 'noindex, nofollow', name);
+    assert.equal(response.headers.get('Cache-Control'), 'no-store', name);
+    assert.equal(world.beacons.length, 0, name);
+    assert.equal(world.waitUntilCalls.length, 0, name);
+    assert.equal(fetches.count, 0, `${name}: nothing is loaded or sent`);
+}
+
 test('redirectClick: a declared crawler gets an empty 403, no click id, no beacon, no partner address', async () => {
     for (const [name, ua] of Object.entries(CRAWLER_AGENTS)) {
         const world = mockRedirectWorld(redirectMap());
@@ -1058,14 +1073,7 @@ test('redirectClick: a declared crawler gets an empty 403, no click id, no beaco
                 waitUntil: (promise) => world.waitUntilCalls.push(promise),
             });
 
-            assert.equal(response.status, 403, name);
-            assert.equal(response.headers.get('Location'), null, name);
-            assert.equal(await response.text(), '', name);
-            assert.equal(response.headers.get('X-Robots-Tag'), 'noindex, nofollow', name);
-            assert.equal(response.headers.get('Cache-Control'), 'no-store', name);
-            assert.equal(world.beacons.length, 0, name);
-            assert.equal(world.waitUntilCalls.length, 0, name);
-            assert.equal(fetches.count, 0, `${name}: nothing is loaded or sent`);
+            await assertRefused(response, world, fetches, name);
         } finally {
             world.restore();
         }
@@ -1091,9 +1099,9 @@ test('redirectClick: a crawler gets the same 403 for an unknown code and with no
 });
 
 test('redirectClick: visitors and assistants keep the 302 and the click, tagged noindex, nofollow', async () => {
-    const served: Array<[name: string, ua: string, family: string]> = [
-        ...Object.entries(BROWSER_AGENTS).map(([name, [ua, family]]) => [name, ua, family] as [string, string, string]),
-        ...Object.entries(ASSISTANT_AGENTS).map(([name, ua]) => [name, ua, 'Assistant'] as [string, string, string]),
+    const served = [
+        ...Object.entries(BROWSER_AGENTS).map(([name, [ua, family]]): [string, string, string] => [name, ua, family]),
+        ...Object.entries(ASSISTANT_AGENTS).map(([name, ua]): [string, string, string] => [name, ua, 'Assistant']),
     ];
     for (const [name, ua, family] of served) {
         const world = mockRedirectWorld(redirectMap());
@@ -1138,14 +1146,7 @@ test('redirectClick: a request with no agent, or an empty one, is refused like a
                 waitUntil: (promise) => world.waitUntilCalls.push(promise),
             });
 
-            assert.equal(response.status, 403, name);
-            assert.equal(response.headers.get('Location'), null, name);
-            assert.equal(await response.text(), '', name);
-            assert.equal(response.headers.get('X-Robots-Tag'), 'noindex, nofollow', name);
-            assert.equal(response.headers.get('Cache-Control'), 'no-store', name);
-            assert.equal(world.beacons.length, 0, name);
-            assert.equal(world.waitUntilCalls.length, 0, name);
-            assert.equal(fetches.count, 0, `${name}: nothing is loaded or sent`);
+            await assertRefused(response, world, fetches, name);
         } finally {
             world.restore();
         }
@@ -1153,31 +1154,18 @@ test('redirectClick: a request with no agent, or an empty one, is refused like a
 });
 
 test('redirectClick: 404 and 503 answers carry the tag too', async () => {
-    const served = mockRedirectWorld(redirectMap());
-    try {
-        const response = await redirectClick({
-            code: 'unknown00000',
-            ...clickArgs('https://site-a.test/go/unknown00000', {
-                headers: { 'user-agent': BROWSER_AGENTS.chrome[0] },
-            }),
-        });
-        assert.equal(response.status, 404);
-        assert.equal(response.headers.get('X-Robots-Tag'), 'noindex, nofollow');
-    } finally {
-        served.restore();
-    }
-
-    const down = mockRedirectWorld(null);
-    try {
-        const response = await redirectClick({
-            code: 'abc123def456',
-            ...clickArgs('https://site-a.test/go/abc123def456', {
-                headers: { 'user-agent': BROWSER_AGENTS.chrome[0] },
-            }),
-        });
-        assert.equal(response.status, 503);
-        assert.equal(response.headers.get('X-Robots-Tag'), 'noindex, nofollow');
-    } finally {
-        down.restore();
+    const cases: Array<[map: unknown, code: string, status: number]> = [
+        [redirectMap(), 'unknown00000', 404],
+        [null, 'abc123def456', 503],
+    ];
+    for (const [map, code, status] of cases) {
+        const world = mockRedirectWorld(map);
+        try {
+            const response = await redirectClick({ code, ...clickArgs(`https://site-a.test/go/${code}`) });
+            assert.equal(response.status, status);
+            assert.equal(response.headers.get('X-Robots-Tag'), 'noindex, nofollow', String(status));
+        } finally {
+            world.restore();
+        }
     }
 });

@@ -15,11 +15,6 @@
  * Dependency-free on purpose: unit-tested under plain `node --test`.
  */
 
-/** The rule closing a website's affiliate redirect prefix. */
-export function affiliateDisallowLine(sitePrefix: string): string {
-    return `Disallow: /${sitePrefix}/`;
-}
-
 /**
  * Add `rule` at the end of the template's `User-agent: *` group: every
  * theme template has exactly one, closed by a blank line or by the
@@ -52,5 +47,5 @@ export function renderRobotsTxt(args: {
     sitePrefix: string;
 }): string {
     const body = args.template.replaceAll('{sitemap_url}', args.sitemapUrl);
-    return addRuleForAllAgents(body, affiliateDisallowLine(args.sitePrefix));
+    return addRuleForAllAgents(body, `Disallow: /${args.sitePrefix}/`);
 }

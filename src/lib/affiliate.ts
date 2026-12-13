@@ -539,7 +539,7 @@ export function parseUaFamily(ua: string | null): string | null {
     if (isAssistantUa(ua)) {
         return 'Assistant';
     }
-    if (isCrawlerUa(ua)) {
+    if (matchesCrawlerPattern(ua)) {
         return 'Bot';
     }
     if (/Edg(A|iOS)?\//.test(ua)) {
