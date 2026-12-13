@@ -560,6 +560,19 @@ export function parseUaFamily(ua: string | null): string | null {
     return 'Other';
 }
 
+/** Length of the collector's `user_agent` column. */
+const USER_AGENT_MAX_LENGTH = 512;
+
+/**
+ * The agent as it was sent, cut to what the collector stores. It goes
+ * beside `ua_family` so crawlers can be told apart more finely later
+ * than the family allows. A header value holds no character outside
+ * one byte, so cutting by length never splits one.
+ */
+export function rawUserAgent(ua: string | null): string | null {
+    return ua ? ua.slice(0, USER_AGENT_MAX_LENGTH) : null;
+}
+
 export interface ClickEventPayload {
     /** The link's immutable public code (the `/go/{code}` segment). */
     code: string;
@@ -574,6 +587,8 @@ export interface ClickEventPayload {
     page_block_id?: number | null;
     country?: string | null;
     ua_family?: string | null;
+    /** The raw User-Agent, truncated (`rawUserAgent`). */
+    user_agent?: string | null;
     referer_host?: string | null;
     referer_path?: string | null;
     geo_rule_idx?: number | null;

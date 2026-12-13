@@ -50,6 +50,7 @@ import {
     parsePlacement,
     parseReferer,
     parseUaFamily,
+    rawUserAgent,
     pickTarget,
     PLACEMENT_PARAM,
     sendClickEvent,
@@ -242,7 +243,7 @@ function clickResponse(args: {
     waitUntil?: ((promise: Promise<unknown>) => void) | null;
     partnerUrl: string;
     country: string | null;
-    beacon: Omit<ClickEventPayload, 'click_id' | 'country' | 'ua_family' | 'referer_host' | 'referer_path'>;
+    beacon: Omit<ClickEventPayload, 'click_id' | 'country' | 'ua_family' | 'user_agent' | 'referer_host' | 'referer_path'>;
 }): Response {
     const { request, waitUntil, partnerUrl, country } = args;
 
@@ -252,11 +253,13 @@ function clickResponse(args: {
     const collectorUrl = resolveCollectorUrl();
     if (collectorUrl) {
         const referer = parseReferer(request.headers.get('referer'));
+        const userAgent = request.headers.get('user-agent');
         const beacon = sendClickEvent(collectorUrl, {
             ...args.beacon,
             click_id: clickId,
             country,
-            ua_family: parseUaFamily(request.headers.get('user-agent')),
+            ua_family: parseUaFamily(userAgent),
+            user_agent: rawUserAgent(userAgent),
             referer_host: referer?.host ?? null,
             referer_path: referer?.path ?? null,
         }).catch(() => { /* fire-and-forget */ });
