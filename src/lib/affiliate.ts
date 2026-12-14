@@ -443,6 +443,14 @@ function nonEmptyString(value: unknown): string | null {
  *   - Perplexity-User      https://docs.perplexity.ai/guides/bots
  *   - meta-externalfetcher https://developers.facebook.com/docs/sharing/webmasters/web-crawlers
  *   - MistralAI-User       https://docs.mistral.ai/robots
+ *   - Google-Agent         https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent
+ *
+ * Google-Agent browses, fills a basket and books when a person asks
+ * it to. Its documented agent is a full Chrome string ending in
+ * `(compatible; Google-Agent; +https://developers.google.com/crawling/…)`:
+ * without this entry the word "crawling" in that reference refuses a
+ * buyer's agent. Google's other user-triggered fetchers (FeedFetcher,
+ * Google-Read-Aloud, Google-Site-Verification…) stay crawlers.
  *
  * The same vendors' indexing and training agents (GPTBot,
  * OAI-SearchBot, ClaudeBot, Claude-Web, anthropic-ai, PerplexityBot,
@@ -453,7 +461,7 @@ function nonEmptyString(value: unknown): string | null {
  * space or `;`, and followed by `/`, a space, `;`, `)` or the end.
  * Never inside another word (`NotChatGPT-UserBot`) nor inside a URL.
  */
-const ASSISTANT_UA_PATTERN = /(?:^|[\s;])(?:ChatGPT-User|Claude-User|Perplexity-User|meta-externalfetcher|MistralAI-User)(?=[/\s;)]|$)/i;
+const ASSISTANT_UA_PATTERN = /(?:^|[\s;])(?:ChatGPT-User|Claude-User|Perplexity-User|meta-externalfetcher|MistralAI-User|Google-Agent)(?=[/\s;)]|$)/i;
 
 /**
  * The reference an agent advertises about itself: a parenthesised
@@ -501,7 +509,7 @@ export function isAssistantUa(ua: string | null): boolean {
  */
 const CRAWLER_UA_PATTERNS: readonly RegExp[] = [
     /(?<!cu)bot(?![a-z])|crawl|spider|slurp/i,
-    /facebookexternalhit|meta-externalagent|meta-webindexer|meta-externalads|anthropic-ai|Claude-Web|cohere-ai|MistralAI-Index|MistralAI-Training|Mediapartners-Google|Google-InspectionTool|GoogleOther|Google-Read-Aloud|Google-Safety|Google Web Preview|Google-PageRenderer|Google-Site-Verification|Google Favicon|GoogleProducer|APIs-Google|FeedFetcher|BingPreview|Yeti\/|ia_archiver|SkypeUriPreview|Slack-ImgProxy|Embedly|Iframely|HeadlessChrome|Lighthouse|PhantomJS/i,
+    /facebookexternalhit|meta-externalagent|meta-webindexer|meta-externalads|anthropic-ai|Claude-Web|cohere-ai|MistralAI-Index|MistralAI-Training|Mediapartners-Google|Google-InspectionTool|GoogleOther|Google-Extended|Google-Read-Aloud|Google-Safety|Google Web Preview|Google-PageRenderer|Google-Site-Verification|Google Favicon|GoogleProducer|APIs-Google|FeedFetcher|BingPreview|Yeti\/|ia_archiver|SkypeUriPreview|Slack-ImgProxy|Embedly|Iframely|HeadlessChrome|Lighthouse|PhantomJS/i,
     /^(WhatsApp\/|Viber|curl|Wget|python-requests|python-httpx|Python-urllib|aiohttp|Go-http-client|okhttp|Apache-HttpClient|Java|libwww-perl|Scrapy|axios|node-fetch|node|undici|GuzzleHttp|Ruby|Faraday|PHP\/|Dalvik\/|PostmanRuntime|HTTrack)(?![a-z])/i,
 ];
 

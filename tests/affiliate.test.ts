@@ -484,6 +484,10 @@ const CRAWLER_AGENTS: Record<string, string> = {
     gptbotAssistantSecondToken: 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.2; ChatGPT-User/1.0; +https://openai.com/gptbot)',
     assistantInsideAnotherWord: 'NotChatGPT-UserBot/1.0',
     curlAssistantInUrl: 'curl/8.7.1 (+https://example.test/Claude-User)',
+    // Another Google fetcher quoting the Google-Agent page stays a crawler.
+    googleOtherAgentInUrl: 'Mozilla/5.0 (compatible; GoogleOther; +https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent)',
+    googleExtendedThenAgent: 'Mozilla/5.0 (compatible; Google-Extended; Google-Agent; +https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent)',
+    googleAgentWithCrawlerToken: 'Mozilla/5.0 (compatible; Google-Agent; Googlebot/2.1; +https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent)',
     // Link-preview fetchers.
     facebook: 'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)',
     whatsappPreview: 'WhatsApp/2.23.20.0 A',
@@ -523,6 +527,10 @@ const ASSISTANT_AGENTS: Record<string, string> = {
     metaExternalFetcherDocumented: 'meta-externalfetcher/1.1 (+/documentation/sharing/webmasters/web-crawlers)',
     perplexityUserDocumented: 'Mozilla/5.0 (compatible; Perplexity-User/1.0; +https://perplexity.ai/perplexity-user)',
     mistralUser: 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; MistralAI-User/1.0; +https://docs.mistral.ai/robots)',
+    // Google's documented desktop and mobile forms: a full Chrome agent
+    // whose reference URL holds the word "crawling".
+    googleAgentDesktop: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36 (compatible; Google-Agent; +https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent)',
+    googleAgentMobile: 'Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Mobile Safari/537.36 (compatible; Google-Agent; +https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent)',
 };
 
 /** Visitors, in-app webviews included: the revenue side. */
