@@ -213,7 +213,8 @@ website's own maps in the tree, records them (`edge/staged.json`, then
 `edge/deployed.json`), and refuses any other file found there.
 
 Deploying is the CMS's job (`CloudflareWorkersDeployer`, one account
-slot per website): it gives the worker its name, its account, and the
+slot for a website, and a configurable cap on the websites an account
+carries, 10 by default): it gives the worker its name, its account, and the
 two run-time settings, which are never in a file of this repository
 nor in the bundle:
 
