@@ -174,6 +174,108 @@ deploy. For higher traffic, serve `dist/<hostname>/client/` directly
 from Nginx (or push it to a CDN bucket) and proxy everything else to
 the Node process.
 
+## Edge deployment (Cloudflare Workers with static assets)
+
+The same build serves an edge deployment: the static tree
+(`dist/<hostname>/client/`: pages, `robots.txt`, sitemaps, assets) plus
+one small worker, `src/edge/worker.ts`, for the three things a file
+cannot answer: the affiliate redirect, the contact form and the
+newsletter. No Astro adapter is involved; `wrangler` (a pinned
+devDependency, Node 22.19 or later) bundles the worker straight from
+the sources.
+
+The last post-build step writes, next to the tree and outside what is
+served:
+
+```
+dist/<hostname>/edge/wrangler.json   the worker, the tree, the paths sent to the worker first
+dist/<hostname>/edge/snapshot.json   which hostname, and whether the tree is the WHOLE website
+```
+
+A deployment is a full snapshot: what is not in the tree stops being
+served. A filtered build (`WEBSITE_BUILD_REFS`,
+`WEBSITE_BUILD_PATHS_GLOB`, however they reached the build) says
+`"complete": false` and the deployer refuses it: the page route records
+the filters it applied in `dist/<hostname>/build-scope.json`, and the
+snapshot is derived from that record, not from the environment. The
+snapshot also carries the count and a digest of the files of the tree
+(`src/lib/tree-record.ts`, one canonical form shared with the PHP
+deployer and held by the same fixture digest on both sides); the
+deployer refuses a kept tree that no longer matches. A build the head
+guard refused, or a preview build, leaves no record at all.
+
+The maps (`_data/links.json`, `_data/search-map.json`) are the CMS's,
+never build output. `public/_data/` is for `npm run dev` only (the
+export commands drop ONE website's maps there with `--to-public`); the
+first post-build step removes `client/_data/` from every public build,
+so the maps of another website never ship. The deployer places the
+website's own maps in the tree, records them (`edge/staged.json`, then
+`edge/deployed.json`), and refuses any other file found there.
+
+Deploying is the CMS's job (`CloudflareWorkersDeployer`, one account
+slot per website): it gives the worker its name, its account, and the
+two run-time settings, which are never in a file of this repository
+nor in the bundle:
+
+| Setting | What | How it is given |
+|---|---|---|
+| `FOUNDRY_EVENTS_URL` | where clicks and forms are posted (`src/lib/events-url.ts`) | a secret of the deployment |
+| `FOUNDRY_CONTACT_SECRET` | the secret shared with the receiving end | a secret of the deployment |
+
+The receiving end is called by the worker only. No page, script or
+response of a website carries its address, and a visitor's browser
+never calls it. A click is redirected whatever its state: the beacon is
+sent after the answer, and its failure costs the count, not the visit.
+
+### Simulating it locally
+
+`wrangler dev` runs the real runtime (workerd) on this machine. It
+needs no account and no login, and makes no call to Cloudflare.
+
+```sh
+# 1. A public build (no preview token) of one website
+FOUNDRY_PREVIEW_TOKEN= npm run build:site site-a.foundry-astro.test
+
+# 2. Optional: a link map to click on. The build removed `client/_data/`;
+#    for a deployment the CMS places the real one, here it is written by hand.
+mkdir -p dist/site-a.foundry-astro.test/client/_data
+echo '{"version":2,"site":{"slug":"site-a","id":1},"links":{"abc123":{"default":{"url":"https://partner.example/offer?sub={subid}"}}}}' \
+  > dist/site-a.foundry-astro.test/client/_data/links.json
+
+# 3. The two settings, in a file OUTSIDE the repository, readable by you only.
+#    Never on the command line: `--var NAME:value` shows in the process list
+#    and stays in the shell history.
+mkdir -p ~/.config/foundry-edge && chmod 700 ~/.config/foundry-edge
+$EDITOR ~/.config/foundry-edge/dev.env    # then: chmod 600 ~/.config/foundry-edge/dev.env
+#   FOUNDRY_EVENTS_URL=http://127.0.0.1:8000/api/v1/events
+#   FOUNDRY_CONTACT_SECRET=<the local CONTACT_FORM_SECRET>
+
+# 4. Serve it. `--env-file` is what `wrangler dev` 4.176.0 offers for this
+#    (checked with `wrangler dev --help`); both values reach the worker as
+#    secrets and are printed as "(hidden)".
+npx wrangler dev --config dist/site-a.foundry-astro.test/edge/wrangler.json \
+  --port 8793 --ip 127.0.0.1 \
+  --env-file ~/.config/foundry-edge/dev.env
+```
+
+Then, with a browser user agent (`-A 'Mozilla/5.0 ... Chrome/131.0 Safari/537.36'`):
+
+```sh
+curl -sI http://127.0.0.1:8793/                        # 200, a static file
+curl -sI http://127.0.0.1:8793/robots.txt              # 200, a static file
+curl -sI 'http://127.0.0.1:8793/go/abc123?p=cta'       # 302 to the partner, click id in the URL
+curl -sI -A 'Googlebot/2.1' http://127.0.0.1:8793/go/abc123   # 403, nothing resolved
+curl -sI -A '' http://127.0.0.1:8793/go/abc123         # 403
+```
+
+Pointing `FOUNDRY_EVENTS_URL` at a port nothing listens on shows the
+click still answering 302, with one `beacon not delivered` line in the
+`wrangler dev` output. A plain http events address is accepted for a
+loopback host only; a form is otherwise sent over https or not at all.
+
+`npx wrangler deploy --dry-run --outdir /tmp/bundle --config dist/<hostname>/edge/wrangler.json`
+compiles the worker without uploading anything, to read the bundle.
+
 ## Repo layout
 
 ```

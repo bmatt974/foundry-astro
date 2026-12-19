@@ -115,7 +115,7 @@ test('paths: one root-level segment, none shared with the contact form or a redi
         assert.ok(!(AFFILIATE_PROXY_PREFIXES as readonly string[]).includes(path));
     }
     assert.equal(matchNewsletterPath('/'), false);
-    assert.deepEqual(newsletterRouteIncludes(), NEWSLETTER_PATHS.map((path) => `/${path}`));
+    assert.deepEqual(newsletterRouteIncludes(), NEWSLETTER_PATHS.flatMap((path) => [`/${path}`, `/${path}/`]), "both spellings the matcher accepts");
 });
 
 test('sign-up: forwarded with the secret, the sealed wording and the box as the visitor left it', async () => {
@@ -126,7 +126,8 @@ test('sign-up: forwarded with the secret, the sealed wording and the box as the 
     assert.equal(forwarded.length, 1);
     assert.equal(forwarded[0].url, 'https://foundry.example/api/v1/events/newsletter/subscriptions');
     assert.equal(forwarded[0].headers.Authorization, `Bearer ${SECRET}`);
-    assert.equal(forwarded[0].redirect, 'error', 'the secret is never replayed to a redirect target');
+    // `manual`, never `follow`: the Workers runtime rejects `error` outright.
+    assert.equal(forwarded[0].redirect, 'manual', 'the secret is never replayed to a redirect target');
     assert.deepEqual(forwarded[0].body, {
         token: TOKEN,
         stamp: null,

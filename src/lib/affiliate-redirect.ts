@@ -1,8 +1,9 @@
 /**
  * Affiliate-click redirector. Dispatched from `src/middleware.ts`
  * when the incoming URL matches an allow-listed prefix (see
- * `lib/affiliate-prefixes.ts` — shared with `astro.config.mjs` so the
- * Cloudflare `_routes.json` can never drift from this matcher). The
+ * `lib/affiliate-prefixes.ts` — shared with `lib/edge-config.ts` so the
+ * routing table of an edge deployment can never drift from this
+ * matcher), and from `src/edge/worker.ts` on such a deployment. The
  * middleware-only routing keeps the affiliate dispatch in one place —
  * no per-prefix page route file needed.
  *
@@ -55,9 +56,11 @@ import {
     PLACEMENT_PARAM,
     sendClickEvent,
     ZONE_PARAM,
+    type AssetFetcher,
     type ClickEventPayload,
 } from './affiliate.ts';
 import { isAffiliateProxyPrefix } from './affiliate-prefixes.ts';
+import { eventsUrl } from './events-url.ts';
 import { lookupCountry, parseClientIp } from './geoip.ts';
 import { fillSearchTemplate, parseSearchQuery } from './meta-search.ts';
 import { loadSearchMap } from './search-map.ts';
@@ -114,6 +117,8 @@ interface ClickArgs {
     url: URL;
     clientAddress?: string | null;
     waitUntil?: ((promise: Promise<unknown>) => void) | null;
+    /** How the per-site maps are read; a same-origin request when absent. */
+    fetchAsset?: AssetFetcher;
 }
 
 const ROBOTS_TAG = 'noindex, nofollow';
@@ -134,7 +139,7 @@ function crawlerResponse(): Response {
 async function resolveClick(args: ClickArgs): Promise<Response> {
     const { code, request, url, clientAddress, waitUntil } = args;
 
-    const linkMap = await loadLinkMap(url.origin);
+    const linkMap = await loadLinkMap(url.origin, args.fetchAsset);
     if (!linkMap) {
         return new Response('Link map unavailable', { status: 503 });
     }
@@ -185,7 +190,7 @@ async function resolveClick(args: ClickArgs): Promise<Response> {
 async function redirectSearchClick(args: ClickArgs): Promise<Response> {
     const { code, request, url, clientAddress, waitUntil } = args;
 
-    const searchMap = await loadSearchMap(url.origin);
+    const searchMap = await loadSearchMap(url.origin, args.fetchAsset);
     if (!searchMap) {
         return new Response('Search map unavailable', { status: 503 });
     }
@@ -262,7 +267,21 @@ function clickResponse(args: {
             user_agent: rawUserAgent(userAgent),
             referer_host: referer?.host ?? null,
             referer_path: referer?.path ?? null,
-        }).catch(() => { /* fire-and-forget */ });
+        }).then((answer) => {
+            // Reached, and refused: the click is not counted either.
+            // A 4xx or 5xx is said like a failure to connect, with the
+            // status and nothing else.
+            if (!answer.ok) {
+                console.warn(`[click] beacon not delivered for code ${args.beacon.code} (HTTP ${answer.status})`);
+            }
+            void answer.body?.cancel().catch(() => undefined);
+        }).catch(() => {
+            // Fire-and-forget: the visitor is redirected whatever
+            // happens to the beacon. An undelivered one leaves a line
+            // in the platform's log, with nothing of the visitor and
+            // no address in it.
+            console.warn(`[click] beacon not delivered for code ${args.beacon.code}`);
+        });
         if (waitUntil) {
             waitUntil(beacon);
         }
@@ -278,14 +297,7 @@ function clickResponse(args: {
     });
 }
 
-/**
- * `import.meta.env` is Vite's channel (populated in builds and dev);
- * `process.env` is the fallback for plain-Node contexts (node:test
- * runs these modules with types stripped, no Vite involved). The
- * optional chain keeps the module loadable in both.
- */
+/** The click collector of the receiving end (`lib/events-url.ts`), null when none is configured. */
 function resolveCollectorUrl(): string | null {
-    const apiBase = import.meta.env?.FOUNDRY_API_URL
-        ?? (typeof process !== 'undefined' ? process.env.FOUNDRY_API_URL : undefined);
-    return apiBase ? `${apiBase}/events/clicks` : null;
+    return eventsUrl('clicks');
 }

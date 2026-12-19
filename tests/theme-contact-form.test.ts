@@ -334,10 +334,13 @@ for (const theme of THEMES) {
 
 test('wiring: the middleware and the worker routes use the shared path list', () => {
     const middleware = readFileSync(new URL('../src/middleware.ts', import.meta.url), 'utf-8');
-    const config = readFileSync(new URL('../astro.config.mjs', import.meta.url), 'utf-8');
+    // The edge deployment's routing table and its worker (no Astro config involved).
+    const edgeConfig = readFileSync(new URL('../src/lib/edge-config.ts', import.meta.url), 'utf-8');
+    const worker = readFileSync(new URL('../src/edge/worker.ts', import.meta.url), 'utf-8');
 
     assert.match(middleware, /matchContactPath\(context\.url\.pathname\)/);
     assert.match(middleware, /isContact \? handleContactRequest : handleNewsletterRequest/);
     assert.ok(middleware.indexOf('matchContactPath(context.url.pathname)') < middleware.indexOf('Resolve which tenant'), 'dispatched before tenant resolution');
-    assert.match(config, /contactRouteIncludes\(\)/);
+    assert.match(edgeConfig, /contactRouteIncludes\(\)/);
+    assert.match(worker, /matchContactPath\(url\.pathname\)/);
 });

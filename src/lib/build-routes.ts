@@ -46,6 +46,43 @@ export function toBuildRoutes(urls: FeedEntry[], hostnameOf: (locale: string | u
     }));
 }
 
+export const BUILD_SCOPE_FILE = 'build-scope.json';
+
+/**
+ * Whether the build was asked for the whole website or for a slice of
+ * it. Recorded by `getStaticPaths` from the very filters it handed to
+ * the feed, so the record cannot disagree with the tree: nobody reads
+ * the environment a second time to guess it.
+ */
+export interface BuildScope {
+    filtered: boolean;
+    /** The filters as the build applied them, empty when not filtered. */
+    refs: string[];
+    pathsGlob: string[];
+}
+
+export function buildScope(refs: string[], pathsGlob: string[]): BuildScope {
+    return { filtered: refs.length > 0 || pathsGlob.length > 0, refs, pathsGlob };
+}
+
+export function recordBuildScope(buildRoot: string, scope: BuildScope): void {
+    fs.mkdirSync(buildRoot, { recursive: true });
+    fs.writeFileSync(path.join(buildRoot, BUILD_SCOPE_FILE), JSON.stringify(scope));
+}
+
+/** The recorded scope; null when the build left none, or one that cannot be read. */
+export function readBuildScope(buildRoot: string): BuildScope | null {
+    try {
+        const scope = JSON.parse(fs.readFileSync(path.join(buildRoot, BUILD_SCOPE_FILE), 'utf-8')) as Partial<BuildScope>;
+        if (typeof scope.filtered !== 'boolean' || !Array.isArray(scope.refs) || !Array.isArray(scope.pathsGlob)) {
+            return null;
+        }
+        return { filtered: scope.filtered, refs: scope.refs.map(String), pathsGlob: scope.pathsGlob.map(String) };
+    } catch {
+        return null;
+    }
+}
+
 export function recordBuildRoutes(buildRoot: string, routes: BuildRoute[]): void {
     fs.mkdirSync(buildRoot, { recursive: true });
     fs.writeFileSync(path.join(buildRoot, BUILD_ROUTES_FILE), JSON.stringify(routes));

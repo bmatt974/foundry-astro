@@ -9,9 +9,25 @@
  */
 import type { APIRoute } from 'astro';
 import { getAntiFootprint } from '../lib/anti-footprint/registry';
-import { fetchAndGroupUrls, renderUrlset, xmlResponse } from '../lib/sitemap';
+import { fetchAndGroupUrls, publicOrigin, renderUrlset, xmlResponse } from '../lib/sitemap';
 
-export const GET: APIRoute = async ({ locals, params, url }) => {
+export const prerender = true;
+
+/**
+ * One file per group of the hostname being built. The feed is asked
+ * unfiltered: a surgical build still writes the whole website's
+ * sitemaps.
+ */
+export async function getStaticPaths() {
+    const hostname = import.meta.env.WEBSITE_BUILD_HOSTNAME;
+    if (!hostname) {
+        return [];
+    }
+
+    return (await fetchAndGroupUrls(hostname)).map((group) => ({ params: { group: group.slug } }));
+}
+
+export const GET: APIRoute = async ({ locals, params, url, isPrerendered }) => {
     const tenant = locals.tenant;
     if (!tenant) {
         return new Response('Not found', { status: 404 });
@@ -28,7 +44,7 @@ export const GET: APIRoute = async ({ locals, params, url }) => {
         return new Response('Not found', { status: 404 });
     }
 
-    const baseUrl = `${url.protocol}//${url.host}`;
+    const baseUrl = publicOrigin(tenant, url, isPrerendered === true);
     const { xslHref, generatorComment } = getAntiFootprint(tenant.website.template).sitemap;
 
     return xmlResponse(renderUrlset(match.urls, baseUrl, { xslHref, generatorComment }));

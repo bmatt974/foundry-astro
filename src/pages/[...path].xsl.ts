@@ -12,6 +12,23 @@
  */
 import type { APIRoute } from 'astro';
 import { getAntiFootprint } from '../lib/anti-footprint/registry';
+import { resolveTenantForBuild } from '../lib/foundry';
+
+export const prerender = true;
+
+/**
+ * The one stylesheet path of the theme of the website being built, or
+ * none: a theme without a sitemap stylesheet writes no file.
+ */
+export async function getStaticPaths() {
+    const tenant = await resolveTenantForBuild();
+    const xslHref = tenant ? getAntiFootprint(tenant.website.template).sitemap.xslHref : null;
+    if (xslHref === null) {
+        return [];
+    }
+
+    return [{ params: { path: xslHref.replace(/^\/+/, '').replace(/\.xsl$/, '') } }];
+}
 
 export const GET: APIRoute = ({ locals, params }) => {
     const tenant = locals.tenant;

@@ -2,9 +2,6 @@
 import { defineConfig, passthroughImageService } from 'astro/config';
 import node from '@astrojs/node';
 import tailwindcss from '@tailwindcss/vite';
-import { affiliateRouteIncludes } from './src/lib/affiliate-prefixes.ts';
-import { contactRouteIncludes } from './src/lib/contact-paths.ts';
-import { newsletterRouteIncludes } from './src/lib/newsletter-paths.ts';
 import { allowsThemeSwitch } from './src/lib/theme-switch.ts';
 
 // `astro.config.mjs` runs in raw Node before Vite, so `import.meta.env`
@@ -19,58 +16,29 @@ try {
 }
 
 // ──────────────────────────────────────────────
-// Deploy target — per-environment adapter selection
+// One build, whatever the deployment
 // ──────────────────────────────────────────────
 //
-// `DEPLOY_TARGET` picks the Astro adapter and routing strategy for
-// the build. Default (unset) is Node — what `npm run dev` and any
-// self-hosted deploy use. See `docs/strategy/seo/deploy-providers.md`
-// (in the CMS repo) for the strategic choices behind each provider.
+// The adapter is always Node: the build writes a static tree
+// (`<outDir>/client/`: pages, sitemaps, robots.txt, assets) and a
+// standalone Node server (`<outDir>/server/entry.mjs`).
 //
-//   DEPLOY_TARGET=node        (default) — standalone Node server
-//   DEPLOY_TARGET=cloudflare  — Cloudflare Pages with _worker.js
+//   - self-hosted and the private preview run the Node server;
+//   - a bucket takes the static tree;
+//   - an edge deployment (Cloudflare Workers with static assets) takes
+//     the SAME static tree plus one small worker, `src/edge/worker.ts`,
+//     for the paths a file cannot answer (affiliate redirect, contact
+//     form, newsletter). wrangler bundles that worker straight from the
+//     sources: no Astro adapter is involved, and nothing of this
+//     config reaches it. Its configuration is written per hostname by
+//     the last post-build step (`scripts/write-edge-config.ts`).
 //
-// Cloudflare Pages reads a `_routes.json` to decide which URLs invoke
-// the worker. Without it the worker runs on every request and adds
-// ~5-10ms per static-page hit. We scope it to ONLY the affiliate
-// redirect prefixes; everything else (content pages) is served as
-// pure static from the edge, bypassing the worker entirely.
-//
-// The include patterns are DERIVED from `src/lib/affiliate-prefixes.ts`
-// — the same module the middleware dispatcher matches against — so the
-// CDN routing table can never drift from the router. Astro's Cloudflare
-// adapter takes the include / exclude config and emits the file at
-// build time.
-const DEPLOY_TARGET = process.env.DEPLOY_TARGET ?? 'node';
-
-// The contact form and the newsletter (sign-up form, links of its
-// mails) are answered by this website's own server side: their
-// root-level paths need the worker exactly like a click does.
-const AFFILIATE_PREFIX_INCLUDES = [...affiliateRouteIncludes(), ...contactRouteIncludes(), ...newsletterRouteIncludes()];
-
-async function resolveAdapter() {
-    if (DEPLOY_TARGET === 'cloudflare') {
-        // Lazy import so the dep is only required when actually
-        // deploying on Cloudflare. The package is NOT in
-        // dependencies — install it in the deploy step:
-        //   npm install --save-dev @astrojs/cloudflare
-        // `@ts-expect-error` suppresses the missing-module check when
-        // building from a dev machine without the adapter installed.
-        // @ts-expect-error optional install — see comment above
-        const { default: cloudflare } = await import('@astrojs/cloudflare');
-        return cloudflare({
-            // `include` scopes the worker to ONLY the affiliate
-            // redirect paths. Every other URL is served directly
-            // from the static asset pipeline — true zero-overhead
-            // static for content pages.
-            routes: {
-                strategy: 'include',
-                include: AFFILIATE_PREFIX_INCLUDES,
-            },
-        });
-    }
-    return node({ mode: 'standalone' });
-}
+// There used to be a `DEPLOY_TARGET=cloudflare` branch here loading
+// `@astrojs/cloudflare`. It was never installed and never built; the
+// adapter line that fits this Astro no longer targets Cloudflare Pages
+// and has no `routes` option. See
+// `docs/strategy/decisions/2026-12-cloudflare-workers-static-assets.md`
+// (in the CMS repo).
 
 // Optional HMR overrides for when Astro is reached through a reverse
 // proxy (Valet) on a different host/port. Leave unset to let Vite
@@ -115,16 +83,12 @@ const outDir = buildHostname ? `./dist/${buildHostname}` : './dist';
 // `status` (301/302) and represents an old slug that should redirect
 // to the current canonical URL.
 //
-// Feeding these into Astro's native `redirects` config lets the
-// adapter emit provider-native rules at build time:
-//   - Cloudflare Pages → `_redirects` file (edge-served, no worker)
-//   - Vercel           → `vercel.json` redirects array
-//   - Netlify          → `_redirects` file
-//   - Node SSR         → handled by Astro's runtime middleware
-//
-// Static 301s are served by the CDN itself with zero compute cost,
-// which is the whole point of separating redirects from the SSR
-// catch-all — they don't need to invoke a worker per old URL.
+// They are fed into Astro's native `redirects` config. With the Node
+// adapter they are answered by the Node server at request time. They
+// are NOT part of the static tree: a bucket or an edge deployment of
+// `client/` answers 404 on an old slug until a `_redirects` file (or
+// the provider's equivalent) is written from this same list. Known
+// gap, listed in the edge deployment decision.
 /**
  * @param {string | undefined} hostname
  * @returns {Promise<Record<string, { status: 301 | 302 | 307 | 308; destination: string }>>}
@@ -211,6 +175,22 @@ if (buildHostname && Object.keys(staticRedirects).length > 0) {
 // other SSR page. A public build has no token: its artefact keeps
 // the prerender path, identical to before.
 /**
+ * The routes a public build writes as files and that `astro dev` and a
+ * preview build answer on request instead: the pages, and what a
+ * crawler asks first (robots.txt, the sitemaps and their stylesheet).
+ * One server then answers every website by its Host header, which a
+ * file frozen for one hostname cannot do.
+ */
+const ON_REQUEST_OUTSIDE_PUBLIC_BUILDS = [
+    '[...path].astro',
+    '404.astro',
+    'robots.txt.ts',
+    'sitemap.xml.ts',
+    'sitemap-[group].xml.ts',
+    '[...path].xsl.ts',
+];
+
+/**
  * @param {boolean} isPreviewBuild
  * @returns {import('astro').AstroIntegration}
  */
@@ -227,10 +207,7 @@ function devSsrForPrerenderedRoutes(isPreviewBuild) {
                     return;
                 }
                 const path = route.component.replace(/\\/g, '/');
-                if (
-                    path.endsWith('/pages/[...path].astro')
-                    || path.endsWith('/pages/404.astro')
-                ) {
+                if (ON_REQUEST_OUTSIDE_PUBLIC_BUILDS.some((page) => path.endsWith(`/pages/${page}`))) {
                     route.prerender = false;
                 }
             },
@@ -246,7 +223,7 @@ export default defineConfig({
     // with `node <outDir>/server/entry.mjs` and reads HOST / PORT env
     // vars at boot.
     output: 'server',
-    adapter: await resolveAdapter(),
+    adapter: node({ mode: 'standalone' }),
     outDir,
     redirects: staticRedirects,
     integrations: [devSsrForPrerenderedRoutes(allowsThemeSwitch({ isDev: false, previewToken: process.env.FOUNDRY_PREVIEW_TOKEN }))],
@@ -278,12 +255,6 @@ export default defineConfig({
     },
     vite: {
         plugins: [tailwindcss()],
-        // `maxmind` (GeoLite2 reader, lib/geoip.ts) is a Node-only
-        // dependency reached behind runtime guards. On Cloudflare the
-        // guards already keep it from ever being called (`cf-ipcountry`
-        // answers first), but the dynamic import must ALSO stay out of
-        // the worker bundle — Workers can't load its fs-based code.
-        ...(DEPLOY_TARGET === 'cloudflare' ? { ssr: { external: ['maxmind'] } } : {}),
         // Inline `WEBSITE_BUILD_TEMPLATE` as a literal so the theme
         // registry's `if/else` branches collapse via Rollup DCE in
         // production builds — no `import.meta.env` lookup at runtime,

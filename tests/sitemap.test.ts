@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import type { SitemapUrl } from '../src/lib/foundry.ts';
-import { groupSitemapUrls, renderSitemapIndex, renderUrlset } from '../src/lib/sitemap.ts';
+import { groupSitemapUrls, publicOrigin, renderSitemapIndex, renderUrlset } from '../src/lib/sitemap.ts';
 
 const page = (path: string, overrides: Partial<SitemapUrl> = {}): SitemapUrl => ({
     path,
@@ -57,4 +57,25 @@ test('renderSitemapIndex: names every group file', () => {
 
     assert.ok(xml.includes('<loc>https://example.test/sitemap-page-en.xml</loc>'));
     assert.ok(xml.includes('<loc>https://example.test/sitemap-page-fr.xml</loc>'));
+});
+
+const TENANT = {
+    website: { hostname: 'Example.test' },
+    locales: [
+        { hostname: 'beispiel.test', base_url: 'https://beispiel.test' },
+        { hostname: 'example.test', base_url: 'https://example.test/fr' },
+    ],
+};
+
+test('publicOrigin: on request, the origin is the request\'s own', () => {
+    assert.equal(publicOrigin(TENANT, new URL('http://example.test:4321/sitemap.xml'), false), 'http://example.test:4321');
+});
+
+test('publicOrigin: a prerendered file takes the origin the CMS gives the hostname, never the build placeholder', () => {
+    const placeholder = new URL('http://localhost:4321/sitemap.xml');
+
+    // The locale served on the hostname being built, path prefix dropped.
+    assert.equal(publicOrigin(TENANT, placeholder, true), 'https://example.test');
+    // No usable base_url: https on the hostname, still never localhost.
+    assert.equal(publicOrigin({ website: { hostname: 'example.test' }, locales: [] }, placeholder, true), 'https://example.test');
 });

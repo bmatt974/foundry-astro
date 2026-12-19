@@ -114,7 +114,7 @@ test('paths: the root-level allow-list matches exactly one segment', () => {
     }
     assert.equal(matchContactPath('/contact'), false, 'the page itself is not the handler');
     assert.equal(matchContactPath('/'), false);
-    assert.deepEqual(contactRouteIncludes(), CONTACT_FORM_PATHS.map((path) => `/${path}`));
+    assert.deepEqual(contactRouteIncludes(), CONTACT_FORM_PATHS.flatMap((path) => [`/${path}`, `/${path}/`]), "both spellings the matcher accepts");
 });
 
 test('post: the message is forwarded with the secret and the address the edge vouches for', async () => {
@@ -498,4 +498,19 @@ test('stamp: served on GET for a well-formed token only, and never cached', asyn
     delete process.env.FOUNDRY_CONTACT_SECRET;
     assert.equal((await ask(`?t=${TOKEN}`)).status, 503);
     assert.equal(forwarded.length, 0, 'a stamp never calls the API');
+});
+
+test('a redirect answered by the receiving end is not followed and is not a confirmation', async () => {
+    let redirectMode: RequestRedirect | undefined;
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+        redirectMode = init?.redirect;
+        // What `manual` hands back: the 3xx itself, its target untouched.
+        return new Response(null, { status: 302, headers: { location: 'https://elsewhere.example/login' } });
+    }) as typeof fetch;
+
+    const response = await post({}, { accept: 'application/json' });
+
+    assert.equal(redirectMode, 'manual', 'never `follow`; `error` is refused by the Workers runtime');
+    assert.equal(response.status, 502);
+    assert.deepEqual(await response.json(), { ok: false });
 });

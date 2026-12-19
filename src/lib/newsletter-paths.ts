@@ -10,8 +10,8 @@
  * a test over there reads this file and fails when the two lists
  * differ.
  *
- * Consumers: `src/middleware.ts`, `astro.config.mjs` (Cloudflare
- * `_routes.json`), and whatever compute a deployment puts in front of
+ * Consumers: `src/middleware.ts`, `lib/edge-config.ts` (the paths that
+ * reach an edge deployment's worker), and whatever compute a deployment puts in front of
  * the static files, which must route them (GET and POST) to the
  * server side.
  *
@@ -39,7 +39,11 @@ export function matchNewsletterPath(pathname: string): boolean {
     return segments.length === 1 && (NEWSLETTER_PATHS as readonly string[]).includes(segments[0]);
 }
 
-/** `_routes.json` include patterns for the Cloudflare adapter. */
+/**
+ * The patterns that send these paths to the worker of an edge
+ * deployment: both spellings {@link matchNewsletterPath} accepts
+ * (with and without a trailing slash).
+ */
 export function newsletterRouteIncludes(): string[] {
-    return NEWSLETTER_PATHS.map((path) => `/${path}`);
+    return NEWSLETTER_PATHS.flatMap((path) => [`/${path}`, `/${path}/`]);
 }

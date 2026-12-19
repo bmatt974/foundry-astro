@@ -10,8 +10,8 @@
  *
  * Three consumers:
  *   - `src/middleware.ts` matches incoming URLs against it;
- *   - `astro.config.mjs` adds them to the Cloudflare `_routes.json`,
- *     so the worker runs on these paths too;
+ *   - `lib/edge-config.ts` lists them among the paths that reach the
+ *     worker of an edge deployment before any file;
  *   - whatever compute a deployment puts in front of the static files
  *     must route them (GET and POST) to the server side.
  *
@@ -33,7 +33,11 @@ export function matchContactPath(pathname: string): boolean {
     return segments.length === 1 && (CONTACT_FORM_PATHS as readonly string[]).includes(segments[0]);
 }
 
-/** `_routes.json` include patterns for the Cloudflare adapter. */
+/**
+ * The patterns that send these paths to the worker of an edge
+ * deployment: both spellings {@link matchContactPath} accepts, so the
+ * static side never answers `/{path}/` in the worker's place.
+ */
 export function contactRouteIncludes(): string[] {
-    return CONTACT_FORM_PATHS.map((path) => `/${path}`);
+    return CONTACT_FORM_PATHS.flatMap((path) => [`/${path}`, `/${path}/`]);
 }

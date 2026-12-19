@@ -57,7 +57,7 @@ import {
     receiptRedirect,
     refusalStatus,
     relaySecret,
-    resolveApiUrl,
+    resolveEventsUrl,
     safeLocale,
     safeReturnPath,
     seeOther,
@@ -89,7 +89,7 @@ export function __resetContactRateLimits(): void {
 
 /** Where a contact message is forwarded, null when no usable API is configured. */
 export function resolveCollectorUrl(): string | null {
-    return resolveApiUrl('events/contact-messages');
+    return resolveEventsUrl('contact-messages');
 }
 
 /** The page a visitor without JavaScript lands on: "sent" or "not sent". */

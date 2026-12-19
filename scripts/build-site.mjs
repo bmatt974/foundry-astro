@@ -87,6 +87,10 @@ console.log(
 // stale one.
 rmSync(`dist/${hostname}/head-payload.jsonl`, { force: true });
 rmSync(`dist/${hostname}/build-routes.json`, { force: true });
+rmSync(`dist/${hostname}/build-scope.json`, { force: true });
+// Same for the edge deployment record: a build that fails must not
+// leave the previous one saying its tree is deployable.
+rmSync(`dist/${hostname}/edge`, { recursive: true, force: true });
 
 const child = spawn('astro', ['build'], { stdio: 'inherit', env });
 child.on('exit', (code) => {
@@ -96,6 +100,11 @@ child.on('exit', (code) => {
     // Post-build chain runs sequentially. Each step exits non-zero
     // on failure and short-circuits the chain.
     runPostBuild([
+        // 0. The maps under `_data/` are published by the CMS for each
+        //    website, never build output: what Astro copied there from
+        //    `public/` (a dev convenience holding ONE website's maps)
+        //    is removed before anything reads or ships the tree.
+        'scripts/drop-published-data.ts',
         // 1. Per-theme CSS path mimicry + fake responses.
         'scripts/mimic-cms-assets.ts',
         // 2. PurgeCSS — drops selectors no rendered HTML uses, on
@@ -110,6 +119,11 @@ child.on('exit', (code) => {
         //    max-image-preview directive, the feed or favicon link,
         //    or carries a search-console verification tag.
         'scripts/check-head.ts',
+        // 5. Edge deployment record — the worker's configuration and
+        //    whether this tree is the whole website. Written last: a
+        //    build refused above leaves none, and a tree without one
+        //    is not deployable.
+        'scripts/write-edge-config.ts',
     ], env);
 });
 

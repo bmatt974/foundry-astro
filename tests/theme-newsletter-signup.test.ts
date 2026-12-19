@@ -328,11 +328,14 @@ for (const theme of THEMES) {
 
 test('wiring: the middleware and the worker routes answer the newsletter paths', () => {
     const middleware = readFileSync(new URL('../src/middleware.ts', import.meta.url), 'utf-8');
-    const config = readFileSync(new URL('../astro.config.mjs', import.meta.url), 'utf-8');
+    // The edge deployment's routing table and its worker (no Astro config involved).
+    const edgeConfig = readFileSync(new URL('../src/lib/edge-config.ts', import.meta.url), 'utf-8');
+    const worker = readFileSync(new URL('../src/edge/worker.ts', import.meta.url), 'utf-8');
     const types = readFileSync(new URL('../src/lib/foundry.ts', import.meta.url), 'utf-8');
 
     assert.match(middleware, /matchNewsletterPath\(context\.url\.pathname\)/);
     assert.ok(middleware.indexOf('matchNewsletterPath(context.url.pathname)') < middleware.indexOf('Resolve which tenant'), 'dispatched before tenant resolution');
-    assert.match(config, /newsletterRouteIncludes\(\)/);
+    assert.match(edgeConfig, /newsletterRouteIncludes\(\)/);
+    assert.match(worker, /matchNewsletterPath\(url\.pathname\)/);
     assert.match(types, /\| 'newsletter_signup'/);
 });

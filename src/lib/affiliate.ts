@@ -11,7 +11,7 @@
  *
  * Same-origin storage is what keeps the affiliate stack adapter-
  * agnostic: any provider that serves static files plus a thin SSR
- * endpoint (Cloudflare Pages Functions, Vercel Edge, Netlify
+ * endpoint (a Cloudflare Worker, Vercel Edge, Netlify
  * Functions, Node) can do this without provider-specific KV bindings.
  */
 
@@ -64,7 +64,18 @@ let retryAt = 0;
 const CACHE_TTL_MS = 60_000;
 const RETRY_AFTER_ERROR_MS = 15_000;
 
-export async function loadLinkMap(origin: string): Promise<LinkMap | null> {
+/**
+ * How a per-site data file is read. The default is a plain same-origin
+ * request; an edge worker passes its static-assets binding instead
+ * (`src/edge/worker.ts`), so the file is read from the deployment the
+ * worker belongs to and not through the public network.
+ */
+export type AssetFetcher = (url: string, init?: RequestInit) => Promise<Response>;
+
+/** The default reader: a same-origin request, resolved at call time. */
+export const fetchSameOrigin: AssetFetcher = (url, init) => fetch(url, init);
+
+export async function loadLinkMap(origin: string, fetchAsset: AssetFetcher = fetchSameOrigin): Promise<LinkMap | null> {
     const now = Date.now();
     if (cached && cached.freshUntil > now) {
         return cached.data;
@@ -74,7 +85,7 @@ export async function loadLinkMap(origin: string): Promise<LinkMap | null> {
     }
 
     try {
-        const r = await fetch(`${origin}/_data/links.json`, { cache: 'no-store' });
+        const r = await fetchAsset(`${origin}/_data/links.json`, { cache: 'no-store' });
         if (!r.ok) {
             throw new Error(`links.json returned ${r.status}`);
         }
@@ -623,5 +634,11 @@ export function sendClickEvent(
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify(payload),
         keepalive: true,
+        // An unreachable collector must not hold the worker (or the
+        // event loop) for as long as the platform allows.
+        signal: AbortSignal.timeout(BEACON_TIMEOUT_MS),
     });
 }
+
+/** How long the beacon may take before the click is given up as uncounted. */
+export const BEACON_TIMEOUT_MS = 5_000;

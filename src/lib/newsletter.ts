@@ -49,7 +49,7 @@ import {
     receiptRedirect,
     refusalStatus,
     relaySecret,
-    resolveApiUrl,
+    resolveEventsUrl,
     safeLocale,
     safeReturnPath,
     seeOther,
@@ -208,7 +208,7 @@ async function followLink(args: { request: Request; url: URL; clientAddress?: st
         : page({ locale: asked, key: 'invalidLink', ok: false, returnPath: '/', status });
 
     const secret = relaySecret();
-    const apiUrl = resolveApiUrl('events/newsletter/links');
+    const apiUrl = resolveEventsUrl('newsletter/links');
     if (token === null) {
         return failed(oneClick ? 400 : 404);
     }
@@ -325,7 +325,7 @@ export async function handleNewsletterRequest(args: {
     const reply: Reply = { request, returnPath: safeReturnPath(formText(form, 'page')), locale: safeLocale(formText(form, 'locale')) };
 
     const secret = relaySecret();
-    const apiUrl = resolveApiUrl('events/newsletter/subscriptions');
+    const apiUrl = resolveEventsUrl('newsletter/subscriptions');
     if (!apiUrl || !secret) {
         return refuse(reply, 503);
     }

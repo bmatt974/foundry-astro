@@ -23,6 +23,7 @@
  */
 import { getVisitorCountry } from './affiliate.ts';
 import { trustedClientAddress } from './client-address.ts';
+import { eventsUrl, type EventsEndpoint } from './events-url.ts';
 import { lookupCountry } from './geoip.ts';
 import { normaliseHost } from './host.ts';
 
@@ -112,7 +113,7 @@ export function createSenderGate(limits: SenderLimits): SenderGate {
 }
 
 /** Trimmed, like the API trims its own copy: a stray newline in a secret store must not split the two. */
-export function relayEnv(name: 'FOUNDRY_API_URL' | 'FOUNDRY_CONTACT_SECRET' | 'WEBSITE_BUILD_HOSTNAME'): string | null {
+export function relayEnv(name: 'FOUNDRY_CONTACT_SECRET' | 'WEBSITE_BUILD_HOSTNAME'): string | null {
     const value = import.meta.env?.[name]
         ?? (typeof process !== 'undefined' ? process.env[name] : undefined);
     return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
@@ -124,22 +125,22 @@ export function relaySecret(): string | null {
 }
 
 /**
- * An endpoint of the Foundry API, under the same base URL as the click
- * collector: `FOUNDRY_API_URL`. Unlike a click, these requests carry
+ * An endpoint of the receiving end (`lib/events-url.ts`), the same
+ * base as the click collector. Unlike a click, these requests carry
  * the shared secret and what a visitor typed: they are sent over https
  * only. Plain http is accepted for a loopback host alone (a
  * developer's own machine), where nothing leaves it. Any other URL
- * counts as no API at all.
+ * counts as no receiving end at all.
  */
-export function resolveApiUrl(path: string): string | null {
-    const apiBase = relayEnv('FOUNDRY_API_URL');
-    if (!apiBase) {
+export function resolveEventsUrl(endpoint: EventsEndpoint): string | null {
+    const raw = eventsUrl(endpoint);
+    if (!raw) {
         return null;
     }
 
     let url: URL;
     try {
-        url = new URL(`${apiBase.replace(/\/+$/, '')}/${path}`);
+        url = new URL(raw);
     } catch {
         return null;
     }
@@ -469,7 +470,11 @@ export async function visitorContext(request: Request, visitor: Visitor): Promis
 /**
  * Post to Foundry with the shared secret, and wait for its answer.
  * Null when it is unreachable or too slow: nothing is then known to be
- * stored. A redirect is an error: the secret is never replayed elsewhere.
+ * stored. A redirect is never followed, so the secret is never replayed
+ * elsewhere: the 3xx comes back as it is and reads as "not stored"
+ * (only a 200 with the explicit word confirms). `manual` and not
+ * `error`: the Workers runtime knows `follow` and `manual` only, and
+ * throws on `error` before anything is sent.
  */
 export async function forward(apiUrl: string, secret: string, body: unknown): Promise<Response | null> {
     try {
@@ -481,7 +486,7 @@ export async function forward(apiUrl: string, secret: string, body: unknown): Pr
                 Authorization: `Bearer ${secret}`,
             },
             body: JSON.stringify(body),
-            redirect: 'error',
+            redirect: 'manual',
             signal: AbortSignal.timeout(FORWARD_TIMEOUT_MS),
         });
     } catch {

@@ -183,7 +183,7 @@ export interface PageInjection {
 }
 
 export type DeployProvider =
-    | 'cloudflare_pages'
+    | 'cloudflare_pages' | 'cloudflare_workers'
     | 'netlify'
     | 'vercel'
     | 'bucket_s3';

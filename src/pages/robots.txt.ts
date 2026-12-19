@@ -15,14 +15,19 @@
 import type { APIRoute } from 'astro';
 import { getAntiFootprint } from '../lib/anti-footprint/registry.ts';
 import { renderRobotsTxt } from '../lib/robots.ts';
+import { publicOrigin } from '../lib/sitemap.ts';
 
-export const GET: APIRoute = ({ locals, url }) => {
+// A file of the static tree in a public build; rendered on request in
+// `astro dev` and in a preview build (astro.config.mjs).
+export const prerender = true;
+
+export const GET: APIRoute = ({ locals, url, isPrerendered }) => {
     const tenant = locals.tenant;
     if (!tenant) {
         return new Response('Not found', { status: 404 });
     }
 
-    const baseUrl = `${url.protocol}//${url.host}`;
+    const baseUrl = publicOrigin(tenant, url, isPrerendered === true);
     const sitemapUrl = `${baseUrl}/sitemap.xml`;
     const template = getAntiFootprint(tenant.website.template).robotsTxt;
     const body = renderRobotsTxt({

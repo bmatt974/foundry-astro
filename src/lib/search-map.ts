@@ -20,6 +20,7 @@
  * from `links.json`. Entry semantics live in the frozen contract
  * `docs/affiliate/search-map-contract.md`.
  */
+import { fetchSameOrigin, type AssetFetcher } from './affiliate.ts';
 import type { SearchMapEntry } from './meta-search.ts';
 
 export interface SearchMap {
@@ -35,7 +36,7 @@ let retryAt = 0;
 const CACHE_TTL_MS = 60_000;
 const RETRY_AFTER_ERROR_MS = 15_000;
 
-export async function loadSearchMap(origin: string): Promise<SearchMap | null> {
+export async function loadSearchMap(origin: string, fetchAsset: AssetFetcher = fetchSameOrigin): Promise<SearchMap | null> {
     const now = Date.now();
     if (cached && cached.freshUntil > now) {
         return cached.data;
@@ -45,7 +46,7 @@ export async function loadSearchMap(origin: string): Promise<SearchMap | null> {
     }
 
     try {
-        const response = await fetch(`${origin}/_data/search-map.json`, { cache: 'no-store' });
+        const response = await fetchAsset(`${origin}/_data/search-map.json`, { cache: 'no-store' });
         if (response.status === 404 || response.status === 410) {
             if (cached) {
                 // Warm cache: a transient 404 must not replace a map

@@ -1,19 +1,20 @@
 /**
- * Shared sitemap helpers used by the three Astro endpoints:
+ * Shared sitemap helpers used by the Astro endpoints:
  *
  *   /sitemap.xml              — sitemap index (lists all sub-files)
  *   /sitemap-<kind>-<locale>(-<n>).xml — per-(kind, locale) urlsets
  *   /robots.txt               — pointer to the index
  *
- * Each endpoint is SSR (no `prerender`) so dev mode (`npm run dev`)
- * serves them dynamically against the live CMS. In production the
- * SSR Node entry handles them at request time — crawler hits are
- * infrequent and the sitemap-urls fetch is one cheap API call.
+ * A public build PRERENDERS them: they are files of the static tree,
+ * like the pages, so a deployment needs no server and no API to answer
+ * a crawler. They are as fresh as the build, and a publication
+ * rebuilds. `astro dev` and a preview build (one server for every
+ * website) keep rendering them on request: see
+ * `devSsrForPrerenderedRoutes` in astro.config.mjs.
  *
  * To avoid the index + every sub-sitemap each doing a fresh fetch
- * within the same crawl, `fetchAndGroupUrls()` memoises the result
- * for 10s per hostname in module scope. A bot crawling all sub-
- * sitemaps in sequence pays one CMS round-trip instead of N.
+ * within the same crawl or the same build, `fetchAndGroupUrls()`
+ * memoises the result for 10s per hostname in module scope.
  */
 import { fetchSitemapUrls, type SitemapUrl } from './foundry.ts';
 
@@ -22,6 +23,32 @@ export interface SitemapStyleOptions {
     xslHref?: string | null;
     /** XML/HTML comment inserted right after the stylesheet declaration. */
     generatorComment?: string | null;
+}
+
+/**
+ * The origin the website's absolute URLs are written on.
+ *
+ * On request it is the request's own. A prerendered file has no
+ * request: Astro hands the route a placeholder URL (`localhost`), so
+ * the origin comes from what the CMS says of the hostname being built,
+ * the `base_url` of a locale served on it.
+ */
+export function publicOrigin(
+    tenant: { website: { hostname?: string | null }; locales: { hostname: string; base_url: string }[] },
+    requestUrl: URL,
+    isPrerendered: boolean,
+): string {
+    if (!isPrerendered) {
+        return `${requestUrl.protocol}//${requestUrl.host}`;
+    }
+
+    const hostname = (tenant.website.hostname ?? '').toLowerCase();
+    const row = tenant.locales.find((locale) => locale.hostname.toLowerCase() === hostname);
+    try {
+        return new URL(row?.base_url ?? '').origin;
+    } catch {
+        return `https://${hostname}`;
+    }
 }
 
 const URLS_PER_SITEMAP = 10_000;
