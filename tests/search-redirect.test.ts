@@ -163,6 +163,7 @@ test('search click: 302 to the golden URL, subid == beacon click_id, search cont
         assert.equal(beacon.placement, 'meta_search');
         assert.equal(beacon.country, 'FR');
         assert.equal(beacon.ua_family, 'Chrome');
+        assert.equal(beacon.user_agent, BROWSER_UA);
         assert.equal(beacon.referer_host, 'site-a.test');
         assert.equal(beacon.referer_path, '/fr/le-colisee');
 

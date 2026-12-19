@@ -23,6 +23,7 @@ import {
     parsePlacement,
     parseReferer,
     parseUaFamily,
+    rawUserAgent,
     pickTarget,
     sendClickEvent,
     zonedHref,
@@ -798,6 +799,7 @@ test('redirectClick: 302 whose subid equals the beacon click_id, placement strip
         assert.equal(beacon.referer_path, '/fr/le-colisee');
         assert.equal(beacon.referer_host, 'site-a.test');
         assert.equal(beacon.ua_family, 'Chrome');
+        assert.equal(beacon.user_agent, BROWSER_UA, 'the raw agent goes beside its family');
         assert.equal(beacon.geo_rule_idx, -1);
 
         // On Cloudflare the beacon promise must be handed to waitUntil.
@@ -1129,10 +1131,40 @@ test('redirectClick: visitors and assistants keep the 302 and the click, tagged 
             assert.equal(response.headers.get('X-Robots-Tag'), 'noindex, nofollow', name);
             assert.equal(world.beacons.length, 1, name);
             assert.equal(world.beacons[0].ua_family, family, name);
+            assert.equal(world.beacons[0].user_agent, ua, name);
             assert.equal(world.beacons[0].click_id, location.split('subid=')[1], name);
         } finally {
             world.restore();
         }
+    }
+});
+
+test('rawUserAgent: the agent as sent, cut to the 512 characters the collector stores', () => {
+    assert.equal(rawUserAgent(BROWSER_UA), BROWSER_UA);
+    assert.equal(rawUserAgent(null), null);
+    assert.equal(rawUserAgent(''), null);
+    assert.equal(rawUserAgent('a'.repeat(512)), 'a'.repeat(512));
+    assert.equal(rawUserAgent(`${'a'.repeat(512)}tail`), 'a'.repeat(512));
+});
+
+test('redirectClick: an over-long agent reaches the beacon truncated, its family read from the whole', async () => {
+    const longAgent = `${BROWSER_UA} ${'x'.repeat(600)}`;
+    const world = mockRedirectWorld(redirectMap());
+    try {
+        const response = await redirectClick({
+            code: 'abc123def456',
+            ...clickArgs('https://site-a.test/go/abc123def456?p=cta', {
+                headers: { 'user-agent': longAgent },
+            }),
+        });
+
+        assert.equal(response.status, 302);
+        assert.equal(world.beacons.length, 1);
+        assert.equal(world.beacons[0].user_agent, longAgent.slice(0, 512));
+        assert.equal(String(world.beacons[0].user_agent).length, 512);
+        assert.equal(world.beacons[0].ua_family, 'Chrome');
+    } finally {
+        world.restore();
     }
 });
 
