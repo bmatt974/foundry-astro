@@ -20,7 +20,9 @@
  * leaks into a wp-classic bundle, and vice versa.
  */
 import { spawn } from 'node:child_process';
+import { rmSync } from 'node:fs';
 import { loadEnvFile } from 'node:process';
+import { childExitCode } from './child-exit.mjs';
 
 const args = process.argv.slice(2);
 const positional = [];
@@ -80,10 +82,16 @@ console.log(
     + `${flags.paths ? ` (paths: ${flags.paths})` : ''}`,
 );
 
+// The records the build leaves for the head guard (what each page's
+// payload carried, which routes were asked for): never start from a
+// stale one.
+rmSync(`dist/${hostname}/head-payload.jsonl`, { force: true });
+rmSync(`dist/${hostname}/build-routes.json`, { force: true });
+
 const child = spawn('astro', ['build'], { stdio: 'inherit', env });
 child.on('exit', (code) => {
     if (code !== 0) {
-        process.exit(code ?? 0);
+        process.exit(childExitCode(code));
     }
     // Post-build chain runs sequentially. Each step exits non-zero
     // on failure and short-circuits the chain.
@@ -97,6 +105,11 @@ child.on('exit', (code) => {
         //    HTML comments + occasional missing loading=lazy. Runs
         //    last so its mutations land in the final dist.
         'scripts/inject-imperfections.ts',
+        // 4. Head guard — reads the final HTML back and refuses the
+        //    build when a page lacks its Open Graph tags, the
+        //    max-image-preview directive, the feed or favicon link,
+        //    or carries a search-console verification tag.
+        'scripts/check-head.ts',
     ], env);
 });
 
@@ -133,7 +146,7 @@ function runPostBuild(scripts, env) {
     );
     child.on('exit', (code) => {
         if (code !== 0) {
-            process.exit(code ?? 0);
+            process.exit(childExitCode(code));
         }
         runPostBuild(rest, env);
     });

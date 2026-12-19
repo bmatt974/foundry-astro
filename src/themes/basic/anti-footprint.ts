@@ -7,6 +7,7 @@
  * generator". The exact version of the framework varies
  * independently per hostname.
  */
+import { websiteHasFavicon } from '../../lib/anti-footprint/favicon.ts';
 import { favHash, makeIdenticon, pickFromList } from '../../lib/anti-footprint/util.ts';
 import type {
     FakeResponseContext,
@@ -119,7 +120,18 @@ Sitemap: {sitemap_url}
         const generator = generatorString(websiteSlug, p.family);
         return {
             extraMeta: generator ? [{ name: 'generator', content: generator }] : [],
+            // The head names the icon rather than leaving it to the
+            // implicit `/favicon.ico` request, which the head guard
+            // does not accept.
+            extraLinks: websiteHasFavicon(config, { slug: websiteSlug, fingerprint_preset: presetOverride })
+                ? [{ rel: 'icon', href: '/favicon.ico' }]
+                : [],
         };
+    },
+
+    // Every preset of this theme ships an icon.
+    presetHasFavicon(): boolean {
+        return true;
     },
 
     async fakeResponses(
@@ -127,6 +139,9 @@ Sitemap: {sitemap_url}
         ctx: FakeResponseContext,
         presetOverride?: string | null,
     ): Promise<FakeResponseSpec[]> {
+        if (!websiteHasFavicon(config, { slug: websiteSlug, fingerprint_preset: presetOverride })) {
+            return [];
+        }
         const p = presetFor(websiteSlug, presetOverride);
         if (p.favicon === 'astro-default') {
             const astroIco = await ctx.loadAsset('astro-default-favicon.ico');
