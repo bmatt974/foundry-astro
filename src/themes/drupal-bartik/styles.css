@@ -999,6 +999,12 @@ body.layout-container {
     font-size: 0.875em;
 }
 
+[data-drupal-messages] .messages--status {
+    background: #f3faef;
+    border-color: #77b259;
+    color: #325e1c;
+}
+
 /* ─── Notices ────────────────────────────────────────────── */
 
 .messages--warning {
@@ -1006,6 +1012,60 @@ body.layout-container {
     border-left: 4px solid #d4a72c;
     padding: 1rem;
     color: #6b4f00;
+}
+
+.messages--error {
+    background: #fcf4f2;
+    border: 1px solid #e62600;
+    border-left-width: 4px;
+    padding: 0.75rem 1rem;
+    margin-bottom: 1.5rem;
+    font-size: 0.875rem;
+    color: #a51b00;
+}
+
+/* ─── Contact and Simplenews forms ───────────────────────── */
+
+.contact-form .form-item label,
+.simplenews-subscriber-form .form-item label {
+    display: block;
+    font-weight: 700;
+}
+.simplenews-subscriber-form .form-type-checkbox label {
+    display: inline;
+    font-weight: 400;
+}
+.form-required::after {
+    content: "*";
+    margin: 0 0.3em;
+    color: #e62600;
+}
+.contact-form .form-text,
+.contact-form .form-email,
+.contact-form .form-textarea,
+.simplenews-subscriber-form .form-email {
+    max-width: 100%;
+    padding: 0.4em;
+    border: 1px solid var(--color-border);
+    border-radius: 2px;
+}
+.contact-form .form-textarea {
+    width: 100%;
+}
+.simplenews-subscriber-form + .description {
+    font-size: 0.8125rem;
+    color: var(--color-muted);
+}
+.contact-form .form-submit,
+.simplenews-subscriber-form .form-submit {
+    border: 0;
+    cursor: pointer;
+}
+.contact-form .form-item,
+.simplenews-subscriber-form .form-item,
+.contact-form .form-actions,
+.simplenews-subscriber-form .form-actions {
+    margin: 1em 0;
 }
 
 /* ─── Block system menu — expandable items ─────────────────────── */
@@ -1066,6 +1126,9 @@ body.layout-container {
 }
 .block--system-menu-block-main .menu-item--expanded > .menu .menu-item__link:hover {
     background: rgba(0, 0, 0, 0.04);
+}
+.hidden {
+    display: none;
 }
 .visually-hidden {
     position: absolute;

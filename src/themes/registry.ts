@@ -7,8 +7,8 @@
  *     injects for HMR — no Tailwind preflight from `basic` bleeding
  *     into a Bootstrap-themed page, etc.
  *
- *   - **Pinned prod build** (`build-site.mjs` sets
- *     `WEBSITE_BUILD_TEMPLATE` based on `/resolve`): only the active
+ *   - **Pinned prod build** (`pinTheme` in `astro.config.mjs` asks
+ *     `/resolve` for the website's theme): only the active
  *     template's branch survives Rollup DCE — `astro.config.mjs`
  *     defines {@link __ACTIVE_TEMPLATE__} as a Vite compile-time
  *     literal. The unused themes' `import()` statements disappear

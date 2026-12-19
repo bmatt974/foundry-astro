@@ -5,13 +5,14 @@
  * answers only what a file cannot:
  *
  *   /{prefix}/{code}     the affiliate redirect (lib/affiliate-redirect.ts)
- *   /{contact path}      the contact form        (lib/contact-form.ts)
- *   /{newsletter path}   the newsletter          (lib/newsletter.ts)
+ *   the website's forms  contact form, newsletter sign-up and the
+ *                        links of its mails      (lib/forms/gateway.ts)
  *
- * Everything else is handed back to the static files, 404 page
- * included. The deployment's configuration sends those three families
- * of paths here first (`lib/edge-config.ts`); a request for a path no
- * file answers also lands here, and gets the 404 page.
+ * The deployment's configuration sends those addresses here first
+ * (`lib/edge-config.ts`); every other one is answered by the static
+ * files, 404 page included, without running this worker. What reaches
+ * it and is not its own (a page that carries a form, when it is only
+ * read) is handed back to them.
  *
  * It is the same code the middleware dispatches to on the Node server
  * (`src/middleware.ts`): one behaviour, two runtimes. No Astro, no
@@ -29,6 +30,9 @@
  *                             forms and with the click beacon. A SECRET
  *                             of the deployment.
  *   TRUSTED_CLIENT_IP_HEADER  `cf-connecting-ip` (lib/client-address.ts).
+ *   WEBSITE_TEMPLATE          the theme the pages were built with: where
+ *                             its forms post and what their fields are
+ *                             called. Written by the build.
  *
  * They reach the modules through `process.env`, which the runtime
  * fills from the deployment's variables and secrets when the
@@ -39,8 +43,7 @@
  */
 import { matchAffiliateClickPath, redirectClick } from '../lib/affiliate-redirect.ts';
 import type { AssetFetcher } from '../lib/affiliate.ts';
-import { handleContactRequest, matchContactPath } from '../lib/contact-form.ts';
-import { handleNewsletterRequest, matchNewsletterPath } from '../lib/newsletter.ts';
+import { handleFormRequest } from '../lib/forms/gateway.ts';
 
 export interface EdgeEnv {
     /** The static files of this very deployment. */
@@ -75,15 +78,14 @@ export async function handleEdgeRequest(request: Request, env: EdgeEnv, ctx: Edg
         });
     }
 
-    if (matchContactPath(url.pathname)) {
-        return handleContactRequest({ request, url, clientAddress: visitorAddress(request) });
-    }
+    const answered = await handleFormRequest({
+        request,
+        url,
+        clientAddress: visitorAddress(request),
+        template: process.env.WEBSITE_TEMPLATE,
+    });
 
-    if (matchNewsletterPath(url.pathname)) {
-        return handleNewsletterRequest({ request, url, clientAddress: visitorAddress(request) });
-    }
-
-    return env.ASSETS.fetch(request);
+    return answered ?? env.ASSETS.fetch(request);
 }
 
 export default { fetch: handleEdgeRequest };

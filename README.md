@@ -180,7 +180,12 @@ The same build serves an edge deployment: the static tree
 (`dist/<hostname>/client/`: pages, `robots.txt`, sitemaps, assets) plus
 one small worker, `src/edge/worker.ts`, for the three things a file
 cannot answer: the affiliate redirect, the contact form and the
-newsletter. No Astro adapter is involved; `wrangler` (a pinned
+newsletter. The build writes the website's theme in the worker's
+configuration (`WEBSITE_TEMPLATE`): where the forms post and what their
+fields are called is the theme's own (`src/themes/<name>/form-dialect.ts`),
+while what they do is shared server code (`src/lib/forms/`). A tree whose
+forms post where nothing answers is refused by the build, and by
+`npm run check:forms -- dist/<hostname>/client` on a kept one. No Astro adapter is involved; `wrangler` (a pinned
 devDependency, Node 22.19 or later) bundles the worker straight from
 the sources.
 

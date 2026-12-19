@@ -19,10 +19,11 @@
  * worker's name, the account, the events address and the form secret
  * are given by the deployer at deployment time.
  *
- * Dependency-free on purpose: unit-tested under plain `node --test`.
+ * Free of Astro imports on purpose: unit-tested under plain `node --test`.
  */
 import { affiliateRouteIncludes } from './affiliate-prefixes.ts';
-import { contactRouteIncludes } from './contact-paths.ts';
+import type { FormDialect } from './forms/dialect.ts';
+import { formDialectOf } from './forms/registry.ts';
 import { newsletterRouteIncludes } from './newsletter-paths.ts';
 import { PUBLISHED_DATA_DIR } from './published-data.ts';
 
@@ -39,14 +40,57 @@ export const EDGE_COMPATIBILITY_DATE = '2026-04-15';
 /** The name a local run goes by. A deployment always gets its own from the deployer. */
 export const LOCAL_WORKER_NAME = 'local-preview';
 
+/** What the provider accepts in `run_worker_first`. */
+const MAX_PATTERNS = 100;
+const MAX_PATTERN_CHARS = 100;
+
 /**
- * The paths that reach the worker before any file: derived from the
- * very modules the worker matches against, so the routing table cannot
- * drift from the router. Every other path is a static file, served
- * without running the worker.
+ * The addresses that reach the worker before any file: derived from
+ * the very modules the worker matches against, so the routing table
+ * cannot drift from the router. With such a list, every other path is
+ * answered by the static files, found or not, and costs no request of
+ * the account's quota.
+ *
+ * A form that posts to the page it is on needs that page listed: the
+ * static files answer 405 to a POST on a file, and the worker is never
+ * asked. Each listed page costs one worker request per VIEW too.
+ *
+ * Throws when the list does not fit what the provider accepts. It
+ * never widens to every page: that would put the whole website,
+ * robots.txt and sitemaps included, on the daily quota.
+ *
+ * @param formActions  what the forms of the tree post to, repeats included: an
+ *                     address of the theme's own, or the page a form is on
  */
-export function workerFirstPatterns(): string[] {
-    return [...affiliateRouteIncludes(), ...contactRouteIncludes(), ...newsletterRouteIncludes()];
+export function workerFirstPatterns(template: string | null, formActions: string[] = []): string[] {
+    const dialect = formDialectOf(template);
+    const own = [dialect.contact.path, dialect.newsletter.path].filter((path) => path !== null);
+    const actions = postsToItsPage(dialect) ? formActions.map((path) => path.replace(/(.)\/$/, '$1')) : [];
+    const pages = [...new Set(actions)].filter((path) => !own.includes(path));
+    const forms = [...own, ...pages]
+        .flatMap((path) => (path === '/' ? ['/'] : [path, `${path}/`]));
+    const patterns = [...affiliateRouteIncludes(), ...newsletterRouteIncludes(), ...forms];
+
+    const tooLong = patterns.find((pattern) => pattern.length > MAX_PATTERN_CHARS);
+    if (tooLong !== undefined) {
+        throw new Error(`The address of a form is longer than the ${MAX_PATTERN_CHARS} characters a worker rule may have: ${tooLong}`);
+    }
+    if (patterns.length > MAX_PATTERNS) {
+        throw new Error(`${pages.length} pages carry a form that posts to its own page: ${patterns.length} worker rules, ${MAX_PATTERNS} at most.`);
+    }
+
+    return patterns;
+}
+
+function postsToItsPage(dialect: FormDialect): boolean {
+    return dialect.contact.path === null || dialect.newsletter.path === null;
+}
+
+/** The addresses the POST forms of a built page post to. */
+export function formActionsIn(html: string): string[] {
+    return (html.match(/<form\b[^>]*>/g) ?? [])
+        .filter((tag) => /\smethod="post"/i.test(tag))
+        .flatMap((tag) => /\saction="(\/[^"?#]*)/.exec(tag)?.[1] ?? []);
 }
 
 export interface EdgeConfigInput {
@@ -56,6 +100,10 @@ export interface EdgeConfigInput {
     main: string;
     /** Path of the static tree, relative to the configuration file. */
     assetsDirectory: string;
+    /** The theme the tree was built with. */
+    template: string | null;
+    /** Addresses the forms of the tree post to ({@link formActionsIn}). */
+    formPages: string[];
 }
 
 export function edgeWorkerConfig(input: EdgeConfigInput): Record<string, unknown> {
@@ -75,11 +123,13 @@ export function edgeWorkerConfig(input: EdgeConfigInput): Record<string, unknown
             directory: input.assetsDirectory,
             binding: 'ASSETS',
             not_found_handling: '404-page',
-            run_worker_first: workerFirstPatterns(),
+            run_worker_first: workerFirstPatterns(input.template, input.formPages),
         },
         vars: {
             // The one address a rate limit may rely on (lib/client-address.ts).
             TRUSTED_CLIENT_IP_HEADER: 'cf-connecting-ip',
+            // How the worker reads the forms these pages carry (lib/forms/registry.ts).
+            WEBSITE_TEMPLATE: input.template ?? '',
         },
     };
 }

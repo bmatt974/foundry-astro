@@ -20,8 +20,9 @@ import {
     edgeSnapshot,
     EDGE_PLACED_DIR,
     edgeWorkerConfig,
+    formActionsIn,
 } from '../src/lib/edge-config.ts';
-import { readBuildScope } from '../src/lib/build-routes.ts';
+import { readBuildScope, readBuildTemplate } from '../src/lib/build-routes.ts';
 import { treeRecord } from '../src/lib/tree-record.ts';
 
 try {
@@ -47,14 +48,34 @@ if (!fs.existsSync(clientDir)) {
     process.exit(1);
 }
 
-const edgeDir = path.join(buildRoot, EDGE_DIR);
-fs.mkdirSync(edgeDir, { recursive: true });
+// The worker reads the forms of these pages as the theme that printed
+// them: without the build's own record it could only guess.
+const built = readBuildTemplate(buildRoot);
+if (built === null) {
+    console.error(`[write-edge-config] ${buildRoot} does not say which theme its pages were built with.`);
+    process.exit(1);
+}
 
-const config = edgeWorkerConfig({
-    hostname,
-    main: path.relative(edgeDir, path.join('src', 'edge', 'worker.ts')),
-    assetsDirectory: path.relative(edgeDir, clientDir),
-});
+const formPages = fs.readdirSync(clientDir, { recursive: true, encoding: 'utf-8' })
+    .filter((file) => file.endsWith('.html'))
+    .flatMap((file) => formActionsIn(fs.readFileSync(path.join(clientDir, file), 'utf-8')));
+
+const edgeDir = path.join(buildRoot, EDGE_DIR);
+
+let config: Record<string, unknown>;
+try {
+    config = edgeWorkerConfig({
+        hostname,
+        main: path.relative(edgeDir, path.join('src', 'edge', 'worker.ts')),
+        assetsDirectory: path.relative(edgeDir, clientDir),
+        template: built.template,
+        formPages,
+    });
+} catch (error) {
+    console.error(`[write-edge-config] NOT DEPLOYABLE at the edge: ${error instanceof Error ? error.message : String(error)}`);
+    process.exit(1);
+}
+fs.mkdirSync(edgeDir, { recursive: true });
 fs.writeFileSync(path.join(edgeDir, EDGE_CONFIG_FILE), `${JSON.stringify(config, null, 2)}\n`);
 
 // Completeness comes from what the build recorded when it listed its

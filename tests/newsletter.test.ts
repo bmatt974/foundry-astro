@@ -14,14 +14,14 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
-import { CONTACT_FORM_PATHS, matchContactPath } from '../src/lib/contact-paths.ts';
 import { AFFILIATE_PROXY_PREFIXES } from '../src/lib/affiliate-prefixes.ts';
-import { __resetNewsletterRateLimits, handleNewsletterRequest } from '../src/lib/newsletter.ts';
+import { __resetNewsletterRateLimits } from '../src/lib/newsletter.ts';
+import { handleFormRequest } from '../src/lib/forms/gateway.ts';
 import { NEWSLETTER_PATHS, matchNewsletterPath, newsletterRouteIncludes } from '../src/lib/newsletter-paths.ts';
+import fr from '../src/lib/i18n/fr.ts';
+import { TOKEN, WORDING, postedForm, type Typed } from './support/posted-form.ts';
 
 const SECRET = 'test-secret-not-a-real-one';
-const TOKEN = `f1.42.1797156000.${'a'.repeat(64)}`;
-const WORDING = `eyJsYW5ndWFnZSI6ImZyIn0.${'b'.repeat(64)}`;
 const LINK = `c1.7.19.1797156000.${'c'.repeat(16)}.${'d'.repeat(64)}`;
 const ORIGIN = 'https://rome-billets.example';
 const realFetch = globalThis.fetch;
@@ -49,10 +49,19 @@ function mockApi(respond: () => Response | Promise<Response>): void {
 
 const answer = (body: unknown, status = 200) => (): Response => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
-function post(fields: Record<string, string> = {}, headers: Record<string, string> = {}, path = '/list-signup'): Promise<Response> {
-    const url = new URL(`${ORIGIN}${path}`);
+/** The gateway's answer, for a website of the `basic` theme. */
+async function handle(args: { request: Request; url: URL; clientAddress: string }): Promise<Response> {
+    const response = await handleFormRequest({ ...args, template: 'basic' });
+    assert.ok(response, 'answered by the forms');
 
-    return handleNewsletterRequest({
+    return response;
+}
+
+function post(typed: Typed = {}, headers: Record<string, string> = {}): Promise<Response> {
+    const { action, fields } = postedForm('basic', 'newsletter', { page: '/fr/colisee', email: 'reader@placeholder.invalid', ...typed });
+    const url = new URL(`${ORIGIN}${action}`);
+
+    return handle({
         request: new Request(url, {
             method: 'POST',
             headers: {
@@ -63,16 +72,7 @@ function post(fields: Record<string, string> = {}, headers: Record<string, strin
                 'cf-connecting-ip': '203.0.113.7',
                 ...headers,
             },
-            body: new URLSearchParams({
-                token: TOKEN,
-                stamp: '',
-                page: '/fr/colisee',
-                locale: 'fr',
-                wording: WORDING,
-                email: 'reader@placeholder.invalid',
-                fq_a7: '',
-                ...fields,
-            }),
+            body: new URLSearchParams(fields),
         }),
         url,
         clientAddress: '203.0.113.7',
@@ -82,7 +82,7 @@ function post(fields: Record<string, string> = {}, headers: Record<string, strin
 function open(query: string, init: RequestInit = {}, path = '/list-signup'): Promise<Response> {
     const url = new URL(`${ORIGIN}${path}?${query}`);
 
-    return handleNewsletterRequest({
+    return handle({
         request: new Request(url, { headers: { 'user-agent': 'MailClient/1.0', 'cf-connecting-ip': '203.0.113.9' }, ...init }),
         url,
         clientAddress: '203.0.113.9',
@@ -105,13 +105,11 @@ afterEach(() => {
     delete process.env.TRUSTED_CLIENT_IP_HEADER;
 });
 
-test('paths: one root-level segment, none shared with the contact form or a redirect prefix', () => {
+test('paths: one root-level segment, none shared with a redirect prefix', () => {
     for (const path of NEWSLETTER_PATHS) {
         assert.equal(matchNewsletterPath(`/${path}`), true);
         assert.equal(matchNewsletterPath(`/${path}/`), true);
         assert.equal(matchNewsletterPath(`/fr/${path}`), false, 'root level only');
-        assert.equal(matchContactPath(`/${path}`), false);
-        assert.ok(!(CONTACT_FORM_PATHS as readonly string[]).includes(path));
         assert.ok(!(AFFILIATE_PROXY_PREFIXES as readonly string[]).includes(path));
     }
     assert.equal(matchNewsletterPath('/'), false);
@@ -119,10 +117,10 @@ test('paths: one root-level segment, none shared with the contact form or a redi
 });
 
 test('sign-up: forwarded with the secret, the sealed wording and the box as the visitor left it', async () => {
-    const response = await post({ partner_offers: '1' }, { accept: 'application/json' });
+    const response = await post({ partnerOffers: true }, { accept: 'application/json' });
 
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { ok: true });
+    assert.deepEqual(await response.json(), { received: true, note: fr.themeForms.basic.newsletter.sent });
     assert.equal(forwarded.length, 1);
     assert.equal(forwarded[0].url, 'https://foundry.example/api/v1/events/newsletter/subscriptions');
     assert.equal(forwarded[0].headers.Authorization, `Bearer ${SECRET}`);
@@ -153,25 +151,25 @@ test('sign-up without JavaScript: a redirect to a "check your inbox" page that o
 
     assert.equal(response.status, 303, 'a reload does not sign up again');
     const location = response.headers.get('location')!;
-    assert.match(location, /^\/list-signup\?r=r1\./);
+    assert.match(location, /^\/api\/subscribe\?done=[A-Za-z0-9_-]+$/);
 
-    const page = await open(location.split('?')[1]);
+    const page = await open(location.split('?')[1], {}, '/api/subscribe');
     const html = await page.text();
     assert.equal(page.status, 200);
     assert.match(html, /<html lang="fr">/);
     assert.match(html, /role="status"/);
-    assert.match(html, /cliquez sur le lien pour confirmer/);
-    assert.match(html, /<a href="\/fr\/colisee">Retour au site<\/a>/);
+    assert.match(html, /le lien reçu termine votre inscription/);
+    assert.match(html, /<a href="\/fr\/colisee">Revenir à la page<\/a>/);
     assert.match(html, /noindex/);
     assert.equal(page.headers.get('cache-control'), 'no-store');
     assert.doesNotMatch(html, /placeholder\.invalid|—/);
 
-    // Rewritten, the receipt confirms nothing.
-    const forged = await open(location.split('?')[1].replace('colisee', 'ailleurs'));
-    assert.equal(forged.status, 303);
-    const invented = await open(`r=r1.1797156000.${'a'.repeat(16)}.${'b'.repeat(64)}&l=fr&p=%2Ffr%2Fcolisee`);
-    assert.equal(invented.status, 303);
-    assert.equal(invented.headers.get('location'), '/fr/colisee');
+    // Altered or invented, a receipt confirms nothing.
+    for (const query of [`${location.split('?')[1]}AA`, 'done=invented']) {
+        const refused = await open(query, {}, '/api/subscribe');
+        assert.equal(refused.status, 303);
+        assert.equal(refused.headers.get('location'), '/');
+    }
 });
 
 const NOT_TAKEN: Array<[string, () => Response | Promise<Response>, number]> = [
@@ -190,7 +188,7 @@ for (const [name, respond, status] of NOT_TAKEN) {
 
         const scripted = await post({}, { accept: 'application/json' });
         assert.equal(scripted.status, status);
-        assert.deepEqual(await scripted.json(), { ok: false }, 'and never why');
+        assert.deepEqual(await scripted.json(), { received: false, note: fr.themeForms.basic.newsletter.error }, 'and never why');
 
         const plain = await post();
         assert.equal(plain.status, status);
@@ -227,21 +225,22 @@ test('sign-up: a sender is limited before Foundry is asked, and the page it retu
     assert.equal(forwarded.at(-1)!.body.page, '/');
 });
 
-test('stamp: asked with the form token, on the same path', async () => {
-    const response = await open(`t=${TOKEN}`);
+test('stamp: asked with the form\'s own token, where the form posts', async () => {
+    const { fields } = postedForm('basic', 'newsletter');
+    const response = await open(`form=${fields.form}`, {}, '/api/subscribe');
 
     assert.equal(response.status, 200);
-    assert.match(((await response.json()) as { stamp: string }).stamp, /^s1\.42\.\d+\.[a-f0-9]{24}\.[a-f0-9]{64}$/);
-    assert.equal((await open('t=nope')).status, 400);
+    assert.ok(((await response.json()) as { opened: string }).opened);
+    assert.equal((await open('form=nope', {}, '/api/subscribe')).status, 400);
     assert.equal(forwarded.length, 0);
 });
 
-/** The button of a link's page, pressed: a POST from this website carrying `act=follow`. */
+/** The button of a link's page, pressed: a POST from this website carrying the theme's button field. */
 function press(query: string, headers: Record<string, string> = {}): Promise<Response> {
     return open(query, {
         method: 'POST',
         headers: { 'content-type': 'application/x-www-form-urlencoded', origin: ORIGIN, 'user-agent': 'Browser/1.0', 'cf-connecting-ip': '203.0.113.9', ...headers },
-        body: 'act=follow',
+        body: 'intent=proceed',
     });
 }
 
@@ -273,8 +272,8 @@ for (const [action, token, question, button] of QUESTIONS) {
         const forms = html.match(/<form[^>]*>[\s\S]*?<\/form>/g) ?? [];
         assert.equal(forms.length, 1);
         assert.match(forms[0], new RegExp(`<form method="post" action="/list-signup\\?k=${token.replace(/\./g, '\\.')}&#38;l=fr">`), 'posts back to this very link, on this website');
-        assert.match(forms[0], /<input type="hidden" name="act" value="follow">/);
-        assert.match(forms[0], new RegExp(`<button type="submit">${button}</button>`));
+        assert.match(forms[0], /<input type="hidden" name="intent" value="proceed">/);
+        assert.match(forms[0], new RegExp(`<button>${button}</button>`));
         assert.doesNotMatch(html, /<script|<a href/, 'no script presses the button, and there is no other way on');
         assert.match(html, /noindex/);
         assert.equal(responses[0].headers.get('cache-control'), 'no-store');
@@ -406,7 +405,7 @@ test('one-click: a mail client posts to the link, from no page, and gets a statu
     assert.equal(forwarded[0].body.act, false, 'not the button of a page');
 
     // Whatever a mail client sends as a body, it is a one-click request and never a pressed button.
-    for (const init of [{ method: 'POST' }, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"act":"follow"}' }]) {
+    for (const init of [{ method: 'POST' }, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"intent":"proceed"}' }]) {
         await open(`k=${link}`, init);
         assert.deepEqual([forwarded.at(-1)!.body.one_click, forwarded.at(-1)!.body.act], [true, false]);
     }
@@ -458,11 +457,19 @@ test('link: no amount of junk on this website keeps a real unsubscription from r
     assert.equal((await open(`k=u1.7.1.${'0'.repeat(64)}`, { method: 'POST' })).status, 429);
 });
 
-test('methods: only GET and POST', async () => {
-    const response = await open('', { method: 'DELETE' });
-
-    assert.equal(response.status, 405);
-    assert.equal(response.headers.get('allow'), 'GET, POST');
+test('paths: a mailed link\'s address answers a link and nothing else, on every theme', async () => {
+    for (const template of ['basic', 'wp-classic', 'drupal-bartik', 'bootstrap-classic']) {
+        for (const path of NEWSLETTER_PATHS) {
+            const ask = (query: string, init: RequestInit = {}): Promise<Response | null> => {
+                const url = new URL(`${ORIGIN}/${path}${query}`);
+                return handleFormRequest({ request: new Request(url, init), url, template });
+            };
+            assert.equal(await ask(''), null, 'no page there');
+            assert.equal(await ask(`?t=${TOKEN}`), null, 'no stamp there');
+            assert.equal(await ask('?k=x', { method: 'DELETE' }), null);
+            assert.equal((await ask('?k=x'))!.status, 404, 'a broken link is told so');
+        }
+    }
 });
 
 test('shared: the contact form and the newsletter use one relay, and no secret reaches a page', () => {

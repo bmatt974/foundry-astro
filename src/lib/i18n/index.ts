@@ -87,6 +87,9 @@ type LeafPath<T> = T extends string
 
 export type TranslationKey = LeafPath<Dictionary>;
 
+/** The words of one theme's forms, as `themeForms.<theme>.<key>` holds them. */
+export type ThemeFormKey<T extends keyof Dictionary['themeForms']> = LeafPath<Dictionary['themeForms'][T]>;
+
 /**
  * Resolve the dictionary for a locale. Strips region (`fr-CA` →
  * `fr`), lowercases, falls back to English when the locale isn't

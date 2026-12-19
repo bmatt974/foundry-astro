@@ -2,20 +2,23 @@
 /**
  * Contact form: plain Tailwind stack: one labelled field per row.
  *
- * A plain HTML form posting to this website's own server side
- * (`lib/contact-form.ts`): it works with no script, and no address
- * appears anywhere. The two status lines above the form stay hidden
- * until the block's script shows one, on the answer for the message
- * just sent; without a script the server side answers with a page of
- * its own. Labels come from the dictionaries; the intro
- * sentence, the action, the token and the name of the field nobody
- * fills come from the API payload.
+ * A plain HTML form posting to this website's own server side: it
+ * works with no script, and no address appears anywhere. Where it
+ * posts and what its fields are called is this theme's dialect
+ * (`form-dialect.ts`). The empty `<output>` after the form is where
+ * `scripts/forms.js` writes the answer for the message just sent;
+ * without a script the server side answers with a page of its own.
+ * Labels come from the dictionaries, the intro sentence and the
+ * subjects from the API payload.
  */
 import type { PageBlock } from '../../../lib/foundry';
-import { CONTACT_FORM_SCRIPT, CONTACT_FORM_STYLE, parseContactForm } from '../../../lib/blocks/contact-form';
-import { CONTACT_STATUS_ERROR, CONTACT_STATUS_SENT } from '../../../lib/contact-status';
-import { useTranslations } from '../../../lib/i18n/index';
+import { parseContactForm } from '../../../lib/blocks/contact-form';
+import { occurrence } from '../../../lib/forms/occurrence';
+import { printForm } from '../../../lib/forms/submission';
+import { useTranslations, type ThemeFormKey } from '../../../lib/i18n/index';
 import Markdown from '../components/Markdown.astro';
+import dialect from '../form-dialect';
+import formsScript from '../scripts/forms.js?url&no-inline';
 
 interface Props {
     block: PageBlock;
@@ -25,51 +28,46 @@ const { block } = Astro.props;
 const form = parseContactForm(block);
 const locale = Astro.locals.locale ?? 'en';
 const t = useTranslations(locale, Astro.locals.wording ?? null);
+const say = (key: ThemeFormKey<'basic'>): string => t(`themeForms.basic.${key}`);
+const wire = printForm(dialect, 'contact', form, { locale, page: Astro.url.pathname });
+const subjects = dialect.contact.subjects!;
+const needsScript = wire !== null && occurrence(Astro.locals, 'forms.js') === 1;
 ---
 
-{form !== null && (
-    <section class="my-8">
+{form !== null && wire !== null && (
+    <section class="form-panel my-8">
         {form.title && (
             <h2 id={form.anchorId} class="text-xl font-semibold mb-4">{form.title}</h2>
         )}
         {form.intro && <Markdown text={form.intro} class="text-gray-800 mb-4" />}
-        <style is:inline set:html={CONTACT_FORM_STYLE}></style>
-        <p data-contact-status={CONTACT_STATUS_SENT} role="status" tabindex="-1" hidden class="mb-4 rounded border border-gray-300 bg-gray-50 p-4">{t('contactForm.sent')}</p>
-        <p data-contact-status={CONTACT_STATUS_ERROR} role="alert" tabindex="-1" hidden class="mb-4 rounded border border-gray-300 bg-gray-50 p-4">{t('contactForm.error')}</p>
-        <form method="post" action={form.action} accept-charset="UTF-8" data-contact-form class="space-y-4">
-            <input type="hidden" name="token" value={form.token} />
-            <input type="hidden" name="stamp" value="" />
-            <input type="hidden" name="page" value={Astro.url.pathname} />
-            <input type="hidden" name="locale" value={locale} />
-            <div>
-                <label for="contact-name" class="block text-sm font-medium text-gray-700">{t('contactForm.nameLabel')} <span class="font-normal text-gray-500">({t('contactForm.optional')})</span></label>
-                <input type="text" id="contact-name" name="name" maxlength={form.limits.name} autocomplete="name" class="mt-1 block w-full rounded border border-gray-300 px-3 py-2" />
-            </div>
-            <div>
-                <label for="contact-email" class="block text-sm font-medium text-gray-700">{t('contactForm.emailLabel')} <span class="font-normal text-gray-500">({t('contactForm.required')})</span></label>
-                <input type="email" id="contact-email" name="email" required maxlength={form.limits.email} autocomplete="email" aria-describedby="contact-email-hint" class="mt-1 block w-full rounded border border-gray-300 px-3 py-2" />
-                <span id="contact-email-hint" class="mt-1 text-sm text-gray-500">{t('contactForm.emailHint')}</span>
-            </div>
-            <div>
-                <label for="contact-subject" class="block text-sm font-medium text-gray-700">{t('contactForm.subjectLabel')}</label>
-                <select id="contact-subject" name="subject" required class="mt-1 block w-full rounded border border-gray-300 px-3 py-2">
+        <form method="post" action={wire.action} class="space-y-4">
+            <input type="hidden" name="form" value={wire.context} />
+            <label for="full-name" class="block text-sm font-medium text-gray-700">
+                <span>{say('contact.name')} ({t('contactForm.optional')})</span>
+                <input type="text" id="full-name" name="fullName" maxlength={form.limits.name} autocomplete="name" class="mt-1 block w-full rounded border border-gray-300 px-3 py-2" />
+            </label>
+            <label for="reply-to" class="block text-sm font-medium text-gray-700">
+                <span>{say('contact.email')} ({t('contactForm.required')})</span>
+                <input type="email" id="reply-to" name="replyTo" required maxlength={form.limits.email} autocomplete="email" aria-describedby="reply-to-note" class="mt-1 block w-full rounded border border-gray-300 px-3 py-2" />
+            </label>
+            <small id="reply-to-note" class="block text-sm text-gray-500">{say('contact.emailHint')}</small>
+            <label for="topic" class="block text-sm font-medium text-gray-700">
+                <span>{say('contact.subject')}</span>
+                <select id="topic" name="topic" required class="mt-1 block w-full rounded border border-gray-300 px-3 py-2">
                     {form.subjects.map((subject) => (
-                        <option value={subject}>{t(`contactForm.subjects.${subject}`)}</option>
+                        <option value={subjects[subject]}>{say(`contact.subjects.${subject}`)}</option>
                     ))}
                 </select>
-            </div>
-            <div data-contact-alt aria-hidden="true">
-                <label for={`contact-${form.honeypot}`}>{t('contactForm.leaveEmpty')}</label>
-                <input type="text" id={`contact-${form.honeypot}`} name={form.honeypot} value="" tabindex="-1" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" />
-            </div>
-            <div>
-                <label for="contact-message" class="block text-sm font-medium text-gray-700">{t('contactForm.messageLabel')} <span class="font-normal text-gray-500">({t('contactForm.required')})</span></label>
-                <textarea id="contact-message" name="message" rows="8" required maxlength={form.limits.message} class="mt-1 block w-full rounded border border-gray-300 px-3 py-2"></textarea>
-            </div>
-            <div>
-                <button type="submit" class="rounded bg-gray-900 px-4 py-2 font-medium text-white">{t('contactForm.submit')}</button>
-            </div>
+            </label>
+            <span class="sr-only" aria-hidden="true"><label for="aside">{say('trap')} <input type="text" id="aside" name="aside" tabindex="-1" autocomplete="off" /></label></span>
+            <label for="message-body" class="block text-sm font-medium text-gray-700">
+                <span>{say('contact.message')} ({t('contactForm.required')})</span>
+                <textarea id="message-body" name="body" rows="8" required maxlength={form.limits.message} class="mt-1 block w-full rounded border border-gray-300 px-3 py-2"></textarea>
+            </label>
+            <input type="hidden" name="opened" />
+            <button class="rounded bg-gray-900 px-4 py-2 font-medium text-white">{say('contact.submit')}</button>
         </form>
-        <script is:inline set:html={CONTACT_FORM_SCRIPT}></script>
+        <output class="mt-4 block rounded border border-gray-300 bg-gray-50 p-4 empty:hidden" data-unsent={say('contact.error')}></output>
+        {needsScript && <script type="module" src={formsScript} is:inline></script>}
     </section>
 )}

@@ -14,6 +14,7 @@
     "preview:static": "node scripts/preview-site.mjs",
     "test": "node --test --experimental-strip-types tests/*.test.ts",
     "check:head": "node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/check-head.ts",
+    "check:forms": "node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/check-forms.ts",
     "check:crawlers": "node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/crawler-check.ts",
     "astro": "astro"
   },

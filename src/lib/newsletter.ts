@@ -1,23 +1,22 @@
 /**
- * Server side of the newsletter: the sign-up form posts HERE, and the
- * links of the mails open HERE, on a root-level path of this website
- * (`newsletter-paths.ts`). Both are forwarded to the Foundry API with
- * the secret this server shares with it; a browser never talks to
- * Foundry, and a subscriber only ever sees this website's own domain.
+ * Server side of the newsletter: a sign-up read by `forms/gateway.ts`
+ * is forwarded from here, and the links of the mails open here, on a
+ * root-level path of this website (`newsletter-paths.ts`). Both go to
+ * the Foundry API with the secret this server shares with it; a
+ * browser never talks to Foundry, and a subscriber only ever sees this
+ * website's own domain.
  *
- *   GET  /{path}?t={form token}  a timing stamp, asked by the page's script
- *   POST /{path}                 a sign-up; forwarded to
+ *   a sign-up                    forwarded to
  *                                `{API}/events/newsletter/subscriptions`
- *   GET  /{path}?r=...           "check your inbox", for a visitor without JavaScript
  *   GET  /{path}?k={link}        a link of a mail (confirm, unsubscribe,
  *                                withdraw partner offers) was OPENED. Nothing
  *                                changes: links are opened by mail scanners
  *                                and previews. Foundry is asked what the link
  *                                would do (`{API}/events/newsletter/links`,
  *                                `act: false`) and the page shows ONE button.
- *   POST /{path}?k={link}        with `act=follow`, from this website: the
- *                                button was pressed, Foundry does it
- *                                (`act: true`). What the link does is in its
+ *   POST /{path}?k={link}        with the theme's button field, from this
+ *                                website: the button was pressed, Foundry does
+ *                                it (`act: true`). What the link does is in its
  *                                signature: Foundry decides.
  *   POST /{path}?k={link}        anything else: the one-click unsubscribe of
  *                                a mail client (RFC 8058): no page, no
@@ -32,48 +31,32 @@
  *     else (an outage, a proxy's page) is "this link did not work",
  *     never "you are unsubscribed".
  *
- * The machinery shared with the contact form is `form-relay.ts`.
+ * The machinery shared with the contact form is `form-relay.ts`; the
+ * pages are written by the dialect of the website's theme.
  */
 import {
     backLink,
-    barePage,
     createSenderGate,
     escapeHtml,
     formText,
     forward,
     isForeignOrigin,
     isStored,
-    json,
     readForm,
-    readReceipt,
-    receiptRedirect,
     refusalStatus,
     relaySecret,
     resolveEventsUrl,
     safeLocale,
     safeReturnPath,
-    seeOther,
-    stampResponse,
     statusWord,
     visitorContext,
-    visitorFields,
     visitorOf,
-    wantsJson,
+    htmlPage,
+    type FormRequest,
 } from './form-relay.ts';
+import type { FormDialect, Submission } from './forms/dialect.ts';
 import { useTranslations } from './i18n/index.ts';
 import type { Dictionary } from './i18n/types.ts';
-import { matchNewsletterPath } from './newsletter-paths.ts';
-
-export { matchNewsletterPath };
-
-/** Hidden inputs of the form that are not the visitor's words. */
-const CONTROL_FIELDS = ['token', 'stamp', 'page', 'locale', 'wording'];
-
-/** An address, a box and the field nobody fills; a little room beside. */
-const MAX_FIELDS = 6;
-
-/** The sealed wording is a few hundred characters of text. */
-const MAX_WORDING_CHARS = 8_000;
 
 /** The first, in-process limits; Foundry counts again, durably. */
 const signups = createSenderGate({ perSender: 5, withoutAddress: 5, perWebsite: 60 });
@@ -120,39 +103,25 @@ const LINK_QUESTIONS = {
 
 type LinkAction = keyof typeof LINK_QUESTIONS;
 
-/** Value of the hidden field that tells the button of a link's page from a mail client's own POST. */
-const BUTTON_FIELD = 'act';
-const BUTTON_VALUE = 'follow';
-
 /** A link token is ours when it is shaped like one; whether it is genuine is Foundry's call. */
 function linkToken(url: URL): string | null {
     const token = url.searchParams.get('k');
     return token !== null && /^[cup]1\.[A-Za-z0-9._-]{16,400}$/.test(token) ? token : null;
 }
 
-function page(args: { locale: string; key: keyof Dictionary['newsletterSignup']; ok: boolean; returnPath: string | null; status: number; before?: string }): Response {
-    const t = useTranslations(args.locale);
+interface LinkRequest extends FormRequest {
+    dialect: FormDialect;
+}
 
-    return barePage({
-        locale: args.locale,
-        sentence: t(`newsletterSignup.${args.key}`),
-        role: args.ok ? 'status' : 'alert',
-        way: (args.before ?? '') + (args.returnPath !== null
-            ? backLink(args.returnPath, t('newsletterSignup.back'))
-            : `<p>${escapeHtml(t('newsletterSignup.errorBack'))}</p>`),
+/** A page of the website's theme saying one sentence of the newsletter. */
+function page(dialect: FormDialect, args: { locale: string; key: keyof Dictionary['newsletterSignup']; ok: boolean; status: number; extra: string }): Response {
+    return htmlPage(dialect.page({
+        ok: args.ok,
+        sentence: useTranslations(args.locale)(`newsletterSignup.${args.key}`),
         status: args.status,
-    });
-}
-
-interface Reply {
-    request: Request;
-    returnPath: string;
-    locale: string;
-}
-
-/** "Not taken": JSON for the page's script, a page of its own otherwise. */
-function refuse(reply: Reply, status: number): Response {
-    return wantsJson(reply.request) ? json({ ok: false }, status) : page({ locale: reply.locale, key: 'error', ok: false, returnPath: null, status });
+        locale: args.locale,
+        extra: args.extra,
+    }), args.status);
 }
 
 interface LinkAnswer {
@@ -178,19 +147,18 @@ function partnersLine(locale: string, answer: LinkAnswer): string {
  * yet, and nothing will unless a person presses it: a mail scanner or
  * a preview that opens the link gets this page and stops there.
  */
-function questionPage(url: URL, token: string, locale: string, action: LinkAction, answer: LinkAnswer): Response {
+function questionPage(dialect: FormDialect, url: URL, token: string, locale: string, action: LinkAction, answer: LinkAnswer): Response {
     const t = useTranslations(locale);
     const question = LINK_QUESTIONS[action];
     const target = `${url.pathname}?${new URLSearchParams({ k: token, l: locale }).toString()}`;
 
-    return barePage({
+    return page(dialect, {
         locale,
-        sentence: t(`newsletterSignup.${question.prompt}`),
-        role: 'status',
-        way: `${action === 'c1' ? partnersLine(locale, answer) : ''}<form method="post" action="${escapeHtml(target)}">`
-            + `<input type="hidden" name="${BUTTON_FIELD}" value="${BUTTON_VALUE}">`
-            + `<button type="submit">${escapeHtml(t(`newsletterSignup.${question.button}`))}</button></form>`,
+        key: question.prompt,
+        ok: true,
         status: 200,
+        extra: `${action === 'c1' ? partnersLine(locale, answer) : ''}<form method="post" action="${escapeHtml(target)}">`
+            + `${dialect.linkButton.html(escapeHtml(t(`newsletterSignup.${question.button}`)))}</form>`,
     });
 }
 
@@ -199,13 +167,13 @@ function questionPage(url: URL, token: string, locale: string, action: LinkActio
  * says what the link would do), its button pressed (`act` true), or
  * posted to by a mail client by itself (`oneClick`).
  */
-async function followLink(args: { request: Request; url: URL; clientAddress?: string | null; token: string | null; act: boolean; oneClick: boolean }): Promise<Response> {
-    const { request, url, token, act, oneClick } = args;
+async function followLink(args: LinkRequest & { token: string | null; act: boolean; oneClick: boolean }): Promise<Response> {
+    const { request, url, dialect, token, act, oneClick } = args;
     const asked = safeLocale(url.searchParams.get('l'));
     // A mail client reads a status, a person reads a sentence.
     const failed = (status: number): Response => oneClick
         ? new Response(null, { status, headers: { 'Cache-Control': 'no-store' } })
-        : page({ locale: asked, key: 'invalidLink', ok: false, returnPath: '/', status });
+        : invalidLink(dialect, asked, status);
 
     const secret = relaySecret();
     const apiUrl = resolveEventsUrl('newsletter/links');
@@ -233,7 +201,7 @@ async function followLink(args: { request: Request; url: URL; clientAddress?: st
 
     // Good, and only opened: ask, with a button. Never told to a mail client, never when a button was pressed.
     if (outcome === 'ready' && !act && !oneClick && typeof answer.action === 'string' && Object.hasOwn(LINK_QUESTIONS, answer.action)) {
-        return questionPage(url, token, locale, answer.action as LinkAction, answer);
+        return questionPage(dialect, url, token, locale, answer.action as LinkAction, answer);
     }
     if (!isLinkOutcome(outcome)) {
         // Foundry said "invalid" (expired, used, altered): 404. It said nothing usable: 502.
@@ -248,33 +216,24 @@ async function followLink(args: { request: Request; url: URL; clientAddress?: st
         ? `<p><a href="${escapeHtml(`${url.pathname}?${new URLSearchParams({ k: answer.partner_withdrawal_token, l: locale }).toString()}`)}">${escapeHtml(useTranslations(locale)('newsletterSignup.partnerWithdrawLink'))}</a></p>`
         : '';
 
-    return page({
+    return page(dialect, {
         locale,
         key: LINK_SENTENCES[outcome],
         ok: true,
-        returnPath: safeReturnPath(answer.page),
         status: 200,
-        before: outcome === 'confirmed' ? partnersLine(locale, answer) + withdrawal : '',
+        extra: (outcome === 'confirmed' ? partnersLine(locale, answer) + withdrawal : '')
+            + backLink(safeReturnPath(answer.page), useTranslations(locale)('newsletterSignup.back')),
     });
 }
 
-async function handleGet(args: { request: Request; url: URL; clientAddress?: string | null }): Promise<Response> {
-    const { url } = args;
-
-    // Opening a link changes nothing, whoever opens it.
-    if (url.searchParams.has('k')) {
-        return followLink({ ...args, token: linkToken(url), act: false, oneClick: false });
-    }
-    if (url.searchParams.has('r')) {
-        const receipt = await readReceipt(url, relaySecret());
-
-        // An old or altered receipt confirms nothing: back to the page.
-        return receipt.valid
-            ? page({ locale: receipt.locale, key: 'pending', ok: true, returnPath: receipt.returnPath, status: 200 })
-            : seeOther(receipt.returnPath);
-    }
-
-    return stampResponse(url.searchParams.get('t'), relaySecret());
+function invalidLink(dialect: FormDialect, locale: string, status: number): Response {
+    return page(dialect, {
+        locale,
+        key: 'invalidLink',
+        ok: false,
+        status,
+        extra: backLink('/', useTranslations(locale)('newsletterSignup.back')),
+    });
 }
 
 /**
@@ -283,74 +242,55 @@ async function handleGet(args: { request: Request; url: URL; clientAddress?: str
  * mail client's one-click request, which Foundry lets do nothing but
  * unsubscribe.
  */
-async function handleLinkPost(args: { request: Request; url: URL; clientAddress?: string | null }): Promise<Response> {
-    const { request, url } = args;
+async function handleLinkPost(args: LinkRequest): Promise<Response> {
+    const { request, url, dialect } = args;
     const form = await readForm(request);
-    const pressed = typeof form !== 'number' && formText(form, BUTTON_FIELD) === BUTTON_VALUE;
+    const pressed = typeof form !== 'number' && formText(form, dialect.linkButton.name) === dialect.linkButton.value;
 
     if (pressed && isForeignOrigin(request, url)) {
-        return page({ locale: safeLocale(url.searchParams.get('l')), key: 'invalidLink', ok: false, returnPath: '/', status: 403 });
+        return invalidLink(dialect, safeLocale(url.searchParams.get('l')), 403);
     }
 
     return followLink({ ...args, token: linkToken(url), act: pressed, oneClick: !pressed });
 }
 
-export async function handleNewsletterRequest(args: {
-    request: Request;
-    url: URL;
-    clientAddress?: string | null;
-}): Promise<Response> {
-    const { request, url, clientAddress } = args;
-
-    if (request.method === 'GET') {
-        return handleGet(args);
-    }
-    if (request.method !== 'POST') {
-        return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, POST' } });
-    }
-    if (url.searchParams.has('k')) {
+/** A request to a link of a mail (`?k=`), by GET or POST. */
+export async function handleNewsletterLink(args: LinkRequest): Promise<Response> {
+    if (args.request.method === 'POST') {
         return handleLinkPost(args);
     }
 
-    const unknown: Reply = { request, returnPath: '/', locale: 'en' };
-    if (isForeignOrigin(request, url)) {
-        return refuse(unknown, 403);
-    }
+    // Opening a link changes nothing, whoever opens it.
+    return followLink({ ...args, token: linkToken(args.url), act: false, oneClick: false });
+}
 
-    const form = await readForm(request);
-    if (typeof form === 'number') {
-        return refuse(unknown, form);
-    }
-
-    const reply: Reply = { request, returnPath: safeReturnPath(formText(form, 'page')), locale: safeLocale(formText(form, 'locale')) };
-
+/**
+ * Forward one sign-up to Foundry.
+ *
+ * @returns 200 when Foundry said it took it, the status of the refusal otherwise
+ */
+export async function relaySignup(submission: Submission, { request, url, clientAddress }: FormRequest): Promise<number> {
     const secret = relaySecret();
     const apiUrl = resolveEventsUrl('newsletter/subscriptions');
     if (!apiUrl || !secret) {
-        return refuse(reply, 503);
+        return 503;
     }
 
     const visitor = visitorOf(request, url, clientAddress);
     if (!(await signups.allow(visitor.ip, visitor.host, secret))) {
-        return refuse(reply, 429);
+        return 429;
     }
 
     const forwarded = await forward(apiUrl, secret, {
-        token: formText(form, 'token'),
-        stamp: formText(form, 'stamp'),
+        token: submission.token,
+        stamp: submission.stamp,
         // The words the visitor had in front of them, sealed by the API: returned untouched.
-        wording: formText(form, 'wording')?.slice(0, MAX_WORDING_CHARS) ?? null,
-        locale: formText(form, 'locale')?.slice(0, 12) ?? null,
-        page: reply.returnPath,
+        wording: submission.wording,
+        locale: submission.locale,
+        page: submission.page,
         ...(await visitorContext(request, visitor)),
-        fields: visitorFields(form, CONTROL_FIELDS, MAX_FIELDS),
+        fields: submission.fields,
     });
 
-    if (await isStored(forwarded)) {
-        return wantsJson(request)
-            ? json({ ok: true }, 200)
-            : receiptRedirect(url, reply.locale, reply.returnPath, secret);
-    }
-
-    return refuse(reply, refusalStatus(forwarded));
+    return (await isStored(forwarded)) ? 200 : refusalStatus(forwarded);
 }

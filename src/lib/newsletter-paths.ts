@@ -1,21 +1,19 @@
 /**
- * Single source of truth for the root-level paths of the newsletter:
- * a sign-up form posts to one of them, and the links of the mails
- * (confirm, unsubscribe, withdraw partner offers) open the same one.
- * Each website draws its own (the API ships it as the block's `action`
- * and builds the links on it); the handler accepts ANY of them, so a
- * link mailed before a website was renamed keeps working.
+ * Single source of truth for the root-level paths the links of the
+ * newsletter's mails open (confirm, unsubscribe, withdraw partner
+ * offers). The API builds them, on a path drawn per website; the
+ * handler accepts ANY of them, so a link mailed before a website was
+ * renamed keeps working. They answer a link (`?k=`) and nothing else:
+ * the sign-up form posts where its theme says (`forms/dialect.ts`).
  *
  * Mirrors `NewsletterFormComposer::ACTION_PATHS` on the Laravel side:
  * a test over there reads this file and fails when the two lists
  * differ.
  *
- * Consumers: `src/middleware.ts`, `lib/edge-config.ts` (the paths that
- * reach an edge deployment's worker), and whatever compute a deployment puts in front of
- * the static files, which must route them (GET and POST) to the
- * server side.
+ * Consumers: `lib/forms/gateway.ts` and `lib/edge-config.ts` (the
+ * paths that reach an edge deployment's worker).
  *
- * MUST stay dependency-free, like `contact-paths.ts`.
+ * MUST stay dependency-free, like `affiliate-prefixes.ts`.
  */
 
 export const NEWSLETTER_PATHS = [
@@ -26,12 +24,6 @@ export const NEWSLETTER_PATHS = [
     'join-submit',
     'subscribe-form',
 ] as const;
-
-/** The form took the request: a confirmation mail is on its way, or the address was known already. */
-export const NEWSLETTER_STATUS_PENDING = 'pending';
-
-/** It did not, whatever the reason. */
-export const NEWSLETTER_STATUS_ERROR = 'error';
 
 /** True for exactly `/{path}` (an optional trailing slash aside). */
 export function matchNewsletterPath(pathname: string): boolean {

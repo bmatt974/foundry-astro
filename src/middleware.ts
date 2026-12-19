@@ -16,10 +16,10 @@
  * a parked domain.
  */
 
+import type { APIContext } from 'astro';
 import { defineMiddleware } from 'astro:middleware';
 import { matchAffiliateClickPath, redirectClick } from './lib/affiliate-redirect';
-import { handleContactRequest, matchContactPath } from './lib/contact-form';
-import { handleNewsletterRequest, matchNewsletterPath } from './lib/newsletter';
+import { handleFormRequest } from './lib/forms/gateway';
 import { fetchWebsiteByHost, resolveTenantForBuild, type TenantResolution } from './lib/foundry';
 import { normaliseHost, shouldUseBuildHostFallback } from './lib/host';
 import { allowsThemeSwitch } from './lib/theme-switch';
@@ -47,6 +47,20 @@ async function resolveHost(host: string): Promise<TenantResolution | null> {
     return fresh;
 }
 
+/**
+ * The socket address, for the GeoIP fallback of self-hosted Node and
+ * the form limits. Some adapters throw when it is unavailable
+ * (prerender contexts, exotic runtimes): neither a click nor a form
+ * may fail over that.
+ */
+function clientAddressOf(context: APIContext): string | null {
+    try {
+        return context.clientAddress;
+    } catch {
+        return null;
+    }
+}
+
 export const onRequest = defineMiddleware(async (context, next) => {
     // Affiliate click dispatcher — short-circuits before any tenant
     // resolution so a click never pays for a CMS round-trip. Matches
@@ -55,17 +69,6 @@ export const onRequest = defineMiddleware(async (context, next) => {
     // normal page routing.
     const affiliateMatch = matchAffiliateClickPath(context.url.pathname);
     if (affiliateMatch) {
-        // `clientAddress` feeds the GeoIP fallback on self-hosted
-        // Node; some adapters throw when the socket address is
-        // unavailable (prerender contexts, exotic runtimes), and a
-        // click must never 500 over analytics enrichment.
-        let clientAddress: string | null = null;
-        try {
-            clientAddress = context.clientAddress;
-        } catch {
-            // Adapter can't provide it — geo falls back to headers only.
-        }
-
         // Cloudflare's `ctx.waitUntil` keeps the collector beacon
         // alive after the 302 returns — without it the runtime may
         // cancel the in-flight fetch. Absent everywhere else
@@ -80,29 +83,9 @@ export const onRequest = defineMiddleware(async (context, next) => {
             code: affiliateMatch.code,
             request: context.request,
             url: context.url,
-            clientAddress,
+            clientAddress: clientAddressOf(context),
             waitUntil,
         });
-    }
-
-    // Contact form: the website's own server side receives the post
-    // and forwards it to Foundry (lib/contact-form.ts). Dispatched
-    // before tenant resolution for the same reason as a click: no CMS
-    // round-trip, and Foundry decides which website the form belongs to.
-    //
-    // Newsletter: same route to Foundry, for the sign-up form and for
-    // the links of its mails (lib/newsletter.ts).
-    const isContact = matchContactPath(context.url.pathname);
-    if (isContact || matchNewsletterPath(context.url.pathname)) {
-        let clientAddress: string | null = null;
-        try {
-            clientAddress = context.clientAddress;
-        } catch {
-            // Adapter can't provide it: Foundry rate-limits on the headers' address or none.
-        }
-        const handle = isContact ? handleContactRequest : handleNewsletterRequest;
-
-        return handle({ request: context.request, url: context.url, clientAddress });
     }
 
     // Resolve which tenant this request belongs to. Three layers:
@@ -191,6 +174,24 @@ export const onRequest = defineMiddleware(async (context, next) => {
             if (cookieOverride) {
                 template = cookieOverride;
             }
+        }
+    }
+
+    // Forms: the website's own server side receives them and forwards
+    // them to Foundry (lib/forms/gateway.ts). After the theme is known,
+    // because where a form posts and what its fields are called is the
+    // theme's own; before any page is rendered, because a form may
+    // post to the address of its page. The resolution above is cached,
+    // so a form costs no CMS round-trip of its own.
+    if (!context.isPrerendered) {
+        const answered = await handleFormRequest({
+            request: context.request,
+            url: context.url,
+            clientAddress: clientAddressOf(context),
+            template,
+        });
+        if (answered) {
+            return answered;
         }
     }
 

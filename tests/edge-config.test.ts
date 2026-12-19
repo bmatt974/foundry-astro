@@ -13,10 +13,18 @@ import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { AFFILIATE_PROXY_PREFIXES } from '../src/lib/affiliate-prefixes.ts';
 import { matchAffiliateClickPath } from '../src/lib/affiliate-redirect.ts';
-import { CONTACT_FORM_PATHS, matchContactPath } from '../src/lib/contact-paths.ts';
-import { buildScope, readBuildScope, recordBuildScope } from '../src/lib/build-routes.ts';
-import { edgeSnapshot, edgeWorkerConfig, workerFirstPatterns } from '../src/lib/edge-config.ts';
+import { buildScope, readBuildScope, readBuildTemplate, recordBuildScope, recordBuildTemplate } from '../src/lib/build-routes.ts';
+import { postedForm } from './support/posted-form.ts';
+import { edgeSnapshot, edgeWorkerConfig, formActionsIn, workerFirstPatterns } from '../src/lib/edge-config.ts';
 import { NEWSLETTER_PATHS, matchNewsletterPath } from '../src/lib/newsletter-paths.ts';
+
+const FORM_ENDPOINTS: Record<string, string[]> = {
+    basic: ['/api/contact', '/api/subscribe'],
+    'wp-classic': ['/wp-json/contact-form-7/v1/contact-forms/5/feedback', '/wp-admin/admin-post.php'],
+    'bootstrap-classic': ['/forms/contact.php', '/forms/newsletter.php'],
+    // Its contact form posts to the page it is on.
+    'drupal-bartik': ['/fr/contact', '/', '/newsletter/subscriptions'],
+};
 
 /** Cloudflare's own matching of one `run_worker_first` pattern: `*` is any run of characters. */
 function patternMatches(pattern: string, pathname: string): boolean {
@@ -24,8 +32,12 @@ function patternMatches(pattern: string, pathname: string): boolean {
     return new RegExp(`^${source}$`).test(pathname);
 }
 
-function reachesWorkerFirst(pathname: string): boolean {
-    return workerFirstPatterns().some((pattern) => patternMatches(pattern, pathname));
+function reachesWorkerFirst(pathname: string, template = 'basic', formPages = ['/fr/contact', '/']): boolean {
+    const patterns = workerFirstPatterns(template, formPages);
+    const matches = (pattern: string): boolean => patternMatches(pattern, pathname);
+
+    return patterns.some((pattern) => !pattern.startsWith('!') && matches(pattern))
+        && !patterns.some((pattern) => pattern.startsWith('!') && matches(pattern.slice(1)));
 }
 
 test('workerFirstPatterns: every path the worker answers reaches it before any file', () => {
@@ -33,9 +45,11 @@ test('workerFirstPatterns: every path the worker answers reaches it before any f
         assert.ok(matchAffiliateClickPath(`/${prefix}/abc123`));
         assert.ok(reachesWorkerFirst(`/${prefix}/abc123`), `/${prefix}/abc123`);
     }
-    for (const path of CONTACT_FORM_PATHS) {
-        assert.ok(matchContactPath(`/${path}`));
-        assert.ok(reachesWorkerFirst(`/${path}`), `/${path}`);
+    for (const [template, endpoints] of Object.entries(FORM_ENDPOINTS)) {
+        for (const pathname of endpoints) {
+            assert.ok(reachesWorkerFirst(pathname, template), `${template} ${pathname}`);
+            assert.ok(reachesWorkerFirst(pathname.replace(/\/?$/, '/'), template), `${template} ${pathname}/`);
+        }
     }
     for (const path of NEWSLETTER_PATHS) {
         assert.ok(matchNewsletterPath(`/${path}`));
@@ -51,13 +65,13 @@ test('workerFirstPatterns: pages, sitemaps, robots.txt and the link maps stay pl
 
 test('workerFirstPatterns: whatever the Node middleware answers reaches the worker, trailing slash included', () => {
     const answeredByMiddleware = (pathname: string): boolean =>
-        matchAffiliateClickPath(pathname) !== null || matchContactPath(pathname) || matchNewsletterPath(pathname);
+        matchAffiliateClickPath(pathname) !== null || FORM_ENDPOINTS.basic.includes(pathname.replace(/(.)\/$/, '$1')) || matchNewsletterPath(pathname);
 
     const paths: string[] = ['/', '/fr/', '/fr/colisee', '/fr/colisee/', '/contact', '/contact/', '/robots.txt', '/sitemap.xml', '/_data/links.json', '/view', '/view/'];
     for (const prefix of AFFILIATE_PROXY_PREFIXES) {
         paths.push(`/${prefix}/abc123`, `/${prefix}/abc123/`);
     }
-    for (const path of [...CONTACT_FORM_PATHS, ...NEWSLETTER_PATHS]) {
+    for (const path of [...FORM_ENDPOINTS.basic.map((endpoint) => endpoint.slice(1)), ...NEWSLETTER_PATHS]) {
         paths.push(`/${path}`, `/${path}/`, `/${path}x`, `/fr/${path}`, `/${path}/more`);
     }
 
@@ -75,9 +89,13 @@ test('workerFirstPatterns: whatever the Node middleware answers reaches the work
 });
 
 test('workerFirstPatterns: stays within the provider limit of 100 entries, with no duplicate', () => {
-    const patterns = workerFirstPatterns();
-    assert.ok(patterns.length <= 100);
-    assert.equal(new Set(patterns).size, patterns.length);
+    for (const template of Object.keys(FORM_ENDPOINTS)) {
+        for (const pages of [0, 1, 20, 40]) {
+            const patterns = workerFirstPatterns(template, Array.from({ length: pages }, (_, index) => `/fr/page-${index}`));
+            assert.ok(patterns.length <= 100, `${template}, ${pages} pages`);
+            assert.equal(new Set(patterns).size, patterns.length);
+        }
+    }
 });
 
 test('edgeWorkerConfig: the website answers on its hostname only, and nothing secret is written', () => {
@@ -85,6 +103,8 @@ test('edgeWorkerConfig: the website answers on its hostname only, and nothing se
         hostname: 'site-a.example',
         main: '../../../src/edge/worker.ts',
         assetsDirectory: '../client',
+        template: 'wp-classic',
+        formPages: [],
     }) as {
         main: string;
         workers_dev: boolean;
@@ -104,15 +124,62 @@ test('edgeWorkerConfig: the website answers on its hostname only, and nothing se
         directory: '../client',
         binding: 'ASSETS',
         not_found_handling: '404-page',
-        run_worker_first: workerFirstPatterns(),
+        run_worker_first: workerFirstPatterns('wp-classic'),
     });
 
     // The events address, the form secret and the account are the
     // deployer's to give at deployment time: never in this file.
-    assert.deepEqual(Object.keys(config.vars), ['TRUSTED_CLIENT_IP_HEADER']);
+    assert.deepEqual(Object.keys(config.vars), ['TRUSTED_CLIENT_IP_HEADER', 'WEBSITE_TEMPLATE']);
+    assert.equal(config.vars.WEBSITE_TEMPLATE, 'wp-classic');
     const written = JSON.stringify(config);
     for (const forbidden of ['FOUNDRY_EVENTS_URL', 'FOUNDRY_CONTACT_SECRET', 'FOUNDRY_API_URL', 'account_id']) {
         assert.equal(written.includes(forbidden), false, forbidden);
+    }
+});
+
+test('workerFirstPatterns: forms that post to their own page are listed; a list that does not fit is refused, never widened', () => {
+    const many = Array.from({ length: 41 }, (_, index) => `/fr/page-${index}`);
+
+    assert.equal(reachesWorkerFirst('/fr/colisee', 'drupal-bartik', ['/fr/contact']), false, 'a page without a form stays a file');
+    assert.throws(() => workerFirstPatterns('drupal-bartik', many), /41 pages carry a form/);
+    assert.throws(() => workerFirstPatterns('drupal-bartik', [`/fr/${'a'.repeat(120)}`]), /longer than the 100 characters/);
+    assert.equal(reachesWorkerFirst('/fr/page-1', 'basic', many), false, 'a theme with endpoints needs no page');
+    for (const template of Object.keys(FORM_ENDPOINTS)) {
+        for (const pattern of workerFirstPatterns(template, many.slice(0, 40))) {
+            assert.notEqual(pattern, '/*');
+        }
+    }
+});
+
+test('workerFirstPatterns: a newsletter block on every page costs one address, and no page view', () => {
+    const { action } = postedForm('drupal-bartik', 'newsletter', { page: '/fr/colisee' });
+    // What the built tree holds: the block at the foot of 500 pages, the contact form on one of them, in two languages.
+    const actions = [...Array.from({ length: 500 }, () => action), '/fr/contact', '/en/contact'];
+
+    assert.equal(reachesWorkerFirst(action, 'drupal-bartik', actions), true);
+    assert.equal(reachesWorkerFirst('/fr/colisee', 'drupal-bartik', actions), false, 'a page that only carries the block stays a file');
+    assert.equal(reachesWorkerFirst('/fr/contact', 'drupal-bartik', actions), true);
+    assert.equal(workerFirstPatterns('drupal-bartik', actions).length, workerFirstPatterns('drupal-bartik').length + 4, 'two contact pages, two spellings each');
+
+    const many = Array.from({ length: 60 }, (_, index) => `/fr/page-${index}`);
+    assert.throws(() => workerFirstPatterns('drupal-bartik', [...actions, ...many, ...many]), /^Error: 62 pages carry a form/, 'each page counted once, the block not at all');
+});
+
+test('formActionsIn: the addresses the POST forms of a page post to', () => {
+    assert.deepEqual(formActionsIn('<form action="/search" method="get"><form class="a" action="/fr/contact" method="post" id="x"><form method="post" action="https://elsewhere.example/">'), ['/fr/contact']);
+    assert.deepEqual(formActionsIn('<p>no form</p>'), []);
+});
+
+test('build template: written by the build, read back by the post-build step', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'template-'));
+    try {
+        assert.equal(readBuildTemplate(root), null, 'no record');
+        recordBuildTemplate(root, 'drupal-bartik');
+        assert.deepEqual(readBuildTemplate(root), { template: 'drupal-bartik' });
+        recordBuildTemplate(root, null);
+        assert.deepEqual(readBuildTemplate(root), { template: null }, 'a website that names no theme is not a missing record');
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true });
     }
 });
 

@@ -13,11 +13,8 @@
  * `<hostname>` matches a seeded WebsiteLocale.hostname row on the
  * Foundry backend (e.g. `site-a.foundry-astro.test`).
  *
- * Before `astro build` runs, the script hits `/resolve?host=…` to
- * read the website's `template` and pins it via `WEBSITE_BUILD_TEMPLATE`.
- * The theme registry uses that env var to import ONLY the active
- * theme's module in production builds — basic Tailwind CSS no longer
- * leaks into a wp-classic bundle, and vice versa.
+ * The theme of the website is pinned by `astro.config.mjs`
+ * (`pinTheme`), so the build holds that theme only.
  */
 import { spawn } from 'node:child_process';
 import { rmSync } from 'node:fs';
@@ -61,23 +58,16 @@ try {
     // No .env file — host env vars take over.
 }
 
-const template = await resolveTemplate(hostname);
-
 /** @type {Record<string, string | undefined>} */
 const env = {
     ...process.env,
     WEBSITE_BUILD_HOSTNAME: hostname,
-    // Empty string when the resolver can't reach the CMS or the
-    // website has no pinned template — the registry then eager-globs
-    // all themes as the safe fallback.
-    WEBSITE_BUILD_TEMPLATE: template ?? '',
 };
 if (flags.locales) env.WEBSITE_BUILD_LOCALES = flags.locales;
 if (flags.paths) env.WEBSITE_BUILD_PATHS = flags.paths;
 
 console.log(
     `→ astro build for ${hostname}`
-    + ` (template: ${template ?? 'unknown — fallback to all themes'})`
     + `${flags.locales ? ` (locales: ${flags.locales})` : ''}`
     + `${flags.paths ? ` (paths: ${flags.paths})` : ''}`,
 );
@@ -88,6 +78,7 @@ console.log(
 rmSync(`dist/${hostname}/head-payload.jsonl`, { force: true });
 rmSync(`dist/${hostname}/build-routes.json`, { force: true });
 rmSync(`dist/${hostname}/build-scope.json`, { force: true });
+rmSync(`dist/${hostname}/build-template.json`, { force: true });
 // Same for the edge deployment record: a build that fails must not
 // leave the previous one saying its tree is deployable.
 rmSync(`dist/${hostname}/edge`, { recursive: true, force: true });
@@ -119,34 +110,16 @@ child.on('exit', (code) => {
         //    max-image-preview directive, the feed or favicon link,
         //    or carries a search-console verification tag.
         'scripts/check-head.ts',
-        // 5. Edge deployment record — the worker's configuration and
+        // 5. Form guard — refuses a tree whose forms post where nothing
+        //    answers, or that serves the script of another theme.
+        'scripts/check-forms.ts',
+        // 6. Edge deployment record — the worker's configuration and
         //    whether this tree is the whole website. Written last: a
         //    build refused above leaves none, and a tree without one
         //    is not deployable.
         'scripts/write-edge-config.ts',
     ], env);
 });
-
-async function resolveTemplate(host) {
-    const base = (process.env.FOUNDRY_API_URL ?? 'http://foundry.test/api/v1').replace(/\/+$/, '');
-    const headers = { Accept: 'application/json' };
-    if (process.env.FOUNDRY_PREVIEW_TOKEN) {
-        headers['X-Preview-Token'] = process.env.FOUNDRY_PREVIEW_TOKEN;
-    }
-    try {
-        const response = await fetch(`${base}/resolve?host=${encodeURIComponent(host)}`, { headers });
-        if (!response.ok) {
-            console.warn(`[build-site] /resolve returned ${response.status} for ${host} — building with all themes.`);
-            return null;
-        }
-        const body = await response.json();
-        const template = body?.data?.website?.template ?? null;
-        return typeof template === 'string' && template !== '' ? template : null;
-    } catch (err) {
-        console.warn(`[build-site] /resolve unreachable (${err.message}) — building with all themes.`);
-        return null;
-    }
-}
 
 function runPostBuild(scripts, env) {
     if (scripts.length === 0) {

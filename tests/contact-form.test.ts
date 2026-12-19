@@ -1,5 +1,6 @@
 /**
- * Server side of the contact form (lib/contact-form.ts), driven with a
+ * Server side of the contact form (lib/forms/gateway.ts handing over to
+ * lib/contact-form.ts), through the `basic` theme's dialect, with a
  * mocked fetch standing in for the Foundry collector. What is pinned:
  * the visitor is told "sent" ONLY on Foundry's explicit answer for
  * this message, the message is forwarded with the shared secret and
@@ -14,22 +15,19 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { createHmac } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { trustedClientAddress } from '../src/lib/client-address.ts';
-import {
-    __resetContactRateLimits,
-    createRateLimiter,
-    handleContactRequest,
-    isReceiptValid,
-    issueReceipt,
-    issueStamp,
-    readBodyCapped,
-    resolveCollectorUrl,
-    safeReturnPath,
-} from '../src/lib/contact-form.ts';
-import { CONTACT_FORM_PATHS, contactRouteIncludes, matchContactPath } from '../src/lib/contact-paths.ts';
+import { __resetContactRateLimits, resolveCollectorUrl } from '../src/lib/contact-form.ts';
+import { createRateLimiter, issueReceipt, issueStamp, readBodyCapped, readReceipt, safeReturnPath } from '../src/lib/form-relay.ts';
+import { handleFormRequest } from '../src/lib/forms/gateway.ts';
+import { formDialectOf } from '../src/lib/forms/registry.ts';
+import { printContext, readContext } from '../src/lib/forms/submission.ts';
+import fr from '../src/lib/i18n/fr.ts';
+import { TOKEN, postedForm, type Typed } from './support/posted-form.ts';
 
 const SECRET = 'test-secret-not-a-real-one';
-const TOKEN = `f1.42.1797156000.${'a'.repeat(64)}`;
+const DIALECT = formDialectOf('basic');
+const ACTION = '/api/contact';
 const realFetch = globalThis.fetch;
 
 interface Forwarded {
@@ -51,22 +49,19 @@ function mockCollector(respond: () => Response | Promise<Response>): void {
     }) as typeof fetch;
 }
 
-function post(fields: Record<string, string> = {}, headers: Record<string, string> = {}, path = '/send-message'): Promise<Response> {
-    const body = new URLSearchParams({
-        token: TOKEN,
-        stamp: '',
-        page: '/fr/contact',
-        locale: 'fr',
-        name: 'Jane Visitor',
-        email: 'visitor@placeholder.invalid',
-        subject: 'general',
-        message: 'Is the price still right?',
-        fq_a7: '',
-        ...fields,
-    });
-    const url = new URL(`https://rome-billets.example${path}`);
+/** The gateway's answer; a test fails when the request is not a form's. */
+async function handle(args: { request: Request; url: URL; clientAddress?: string }): Promise<Response> {
+    const response = await handleFormRequest({ ...args, template: 'basic' });
+    assert.ok(response, 'answered by the forms');
 
-    return handleContactRequest({
+    return response;
+}
+
+function post(typed: Typed = {}, headers: Record<string, string> = {}): Promise<Response> {
+    const body = new URLSearchParams(postedForm('basic', 'contact', typed).fields);
+    const url = new URL(`https://rome-billets.example${ACTION}`);
+
+    return handle({
         request: new Request(url, {
             method: 'POST',
             headers: {
@@ -105,16 +100,19 @@ afterEach(() => {
 
 const NOT_SENT = /role="alert"/;
 
-test('paths: the root-level allow-list matches exactly one segment', () => {
-    for (const path of CONTACT_FORM_PATHS) {
-        assert.equal(matchContactPath(`/${path}`), true);
-        assert.equal(matchContactPath(`/${path}/`), true);
-        assert.equal(matchContactPath(`/fr/${path}`), false, 'root level only');
-        assert.equal(matchContactPath(`/${path}/extra`), false);
+test('paths: a form answers on the address of its theme, whole, and nowhere else', async () => {
+    const ask = (pathname: string, method = 'POST'): Promise<Response | null> => {
+        const url = new URL(`https://rome-billets.example${pathname}`);
+        return handleFormRequest({ request: new Request(url, { method }), url, template: 'basic' });
+    };
+
+    assert.ok(await ask('/api/contact'));
+    assert.ok(await ask('/api/contact/'));
+    for (const other of ['/', '/contact', '/fr/api/contact', '/api/contact/extra', '/send-message', '/wp-comments-post.php', '/forms/contact.php']) {
+        assert.equal(await ask(other), null, other);
     }
-    assert.equal(matchContactPath('/contact'), false, 'the page itself is not the handler');
-    assert.equal(matchContactPath('/'), false);
-    assert.deepEqual(contactRouteIncludes(), CONTACT_FORM_PATHS.flatMap((path) => [`/${path}`, `/${path}/`]), "both spellings the matcher accepts");
+    assert.equal(await ask('/api/contact', 'GET'), null, 'opened by hand it is a page that does not exist');
+    assert.equal(await ask('/api/contact', 'PUT'), null);
 });
 
 test('post: the message is forwarded with the secret and the address the edge vouches for', async () => {
@@ -158,49 +156,62 @@ test('no script: a stored message redirects to a confirmation that only its rece
     assert.equal(response.status, 303, 'POST then GET: a reload does not resend');
     assert.equal(response.headers.get('cache-control'), 'no-store');
     const location = new URL(response.headers.get('location')!, 'https://rome-billets.example');
-    assert.equal(location.pathname, '/send-message', 'the handler itself, not a fragment of a static page');
+    assert.equal(location.pathname, ACTION, 'the handler itself, not a fragment of a static page');
     assert.equal(location.hash, '');
-    assert.equal(location.searchParams.get('p'), '/fr/contact');
-    assert.equal(location.searchParams.get('l'), 'fr');
+    assert.deepEqual([...location.searchParams.keys()], ['done'], 'one opaque value');
 
-    const confirmation = await handleContactRequest({ request: new Request(location), url: location });
+    const confirmation = await handle({ request: new Request(location), url: location });
     assert.equal(confirmation.status, 200);
     assert.equal(confirmation.headers.get('cache-control'), 'no-store');
     assert.equal(confirmation.headers.get('x-robots-tag'), 'noindex');
     const html = await confirmation.text();
     assert.match(html, /<html lang="fr">/);
-    assert.match(html, /role="status">Votre message a bien été envoyé\. Merci\.</);
-    assert.match(html, /<a href="\/fr\/contact">Retour au site<\/a>/);
+    assert.match(html, /role="status">C&#39;est noté, merci : votre message nous est parvenu\.</);
+    assert.match(html, /<a href="\/fr\/contact">Revenir à la page<\/a>/);
     assert.match(html, /name="robots" content="noindex, nofollow"/);
     assert.doesNotMatch(html, /@|mailto:|—/);
 });
 
-test('no script: nothing but a valid, recent receipt of that very page shows "sent"', async () => {
+test('no script: nothing but a valid, recent receipt shows "sent"', async () => {
     const now = Date.UTC(2026, 11, 13, 10, 0, 0);
-    const receipt = await issueReceipt('fr', '/fr/contact', SECRET, now);
+    const about = { kind: 'contact', locale: 'fr', page: '/fr/contact' } as const;
+    const receipt = await issueReceipt(about, SECRET, now);
 
-    assert.equal(await isReceiptValid(receipt, 'fr', '/fr/contact', SECRET, now + 60_000), true);
-    assert.equal(await isReceiptValid(receipt, 'fr', '/fr/contact', SECRET, now + 601_000), false, 'ten minutes, then it opens nothing');
-    assert.equal(await isReceiptValid(receipt, 'fr', '/fr/contact', SECRET, now - 5_000), false);
-    assert.equal(await isReceiptValid(receipt, 'en', '/fr/contact', SECRET, now), false, 'the locale is signed');
-    assert.equal(await isReceiptValid(receipt, 'fr', '/elsewhere', SECRET, now), false, 'the return path is signed');
-    assert.equal(await isReceiptValid(receipt, 'fr', '/fr/contact', 'another-secret', now), false);
-    assert.equal(await isReceiptValid(`${receipt.slice(0, -1)}0`, 'fr', '/fr/contact', SECRET, now), receipt.endsWith('0'));
-    assert.equal(await isReceiptValid(null, 'fr', '/fr/contact', SECRET, now), false);
+    assert.deepEqual(await readReceipt(receipt, SECRET, now + 60_000), about);
+    assert.equal(await readReceipt(receipt, SECRET, now + 601_000), null, 'ten minutes, then it opens nothing');
+    assert.equal(await readReceipt(receipt, SECRET, now - 5_000), null);
+    assert.equal(await readReceipt(receipt.replace('|fr|', '|en|'), SECRET, now), null, 'the locale is signed');
+    assert.equal(await readReceipt(receipt.replace('/fr/contact', '/elsewhere'), SECRET, now), null, 'the return path is signed');
+    assert.equal(await readReceipt(receipt.replace('contact|', 'newsletter|'), SECRET, now), null, 'the form is signed');
+    assert.equal(await readReceipt(receipt, 'another-secret', now), null);
+    assert.equal(await readReceipt(null, SECRET, now), null);
 
-    // A link anybody can write shows no confirmation: back to the page.
-    for (const query of ['?r=forged&l=fr&p=/fr/contact', `?r=${receipt}&l=fr&p=/fr/contact`, '?r=']) {
-        const url = new URL(`https://rome-billets.example/send-message${query}`);
-        const response = await handleContactRequest({ request: new Request(url), url });
+    // A link anybody can write shows no confirmation.
+    for (const query of ['?done=forged', `?done=${encodeURIComponent(receipt)}`, '?done=']) {
+        const url = new URL(`https://rome-billets.example${ACTION}${query}`);
+        const response = await handle({ request: new Request(url), url });
         assert.equal(response.status, 303, query);
-        assert.doesNotMatch(await response.text(), /envoyé|sent/);
+        assert.doesNotMatch(await response.text(), /parvenu|reached/);
     }
 });
 
-test('post: the honeypot is forwarded as typed, whatever its name', async () => {
-    await post({ fq_a7: '', kx_2b: 'filled by a bot' });
+test('post: what a bot typed in the honeypot is forwarded under a name the API knows', async () => {
+    await post({ honeypot: 'filled by a bot' });
 
-    assert.equal((forwarded[0].body.fields as Record<string, string>).kx_2b, 'filled by a bot');
+    assert.equal((forwarded[0].body.fields as Record<string, string>).fq_a7, 'filled by a bot');
+    const known = readFileSync(new URL('../../app/Services/Forms/FormProtection.php', import.meta.url), 'utf-8');
+    assert.match(known.slice(known.indexOf('HONEYPOT_FIELDS = [')).split('];')[0], /'fq_a7'/);
+});
+
+test('post: a form without its honeypot, its stamp field or its token is not ours: refused, never forwarded', async () => {
+    const { fields } = postedForm('basic', 'contact');
+    for (const missing of ['aside', 'opened', 'form', 'topic', 'body']) {
+        const { [missing]: _, ...rest } = fields;
+        const url = new URL(`https://rome-billets.example${ACTION}`);
+        const response = await handle({ request: new Request(url, { method: 'POST', body: new URLSearchParams(rest) }), url });
+        assert.equal(response.status, 422, missing);
+    }
+    assert.equal(forwarded.length, 0);
 });
 
 for (const status of [401, 422, 429, 500, 503]) {
@@ -213,8 +224,8 @@ for (const status of [401, 422, 429, 500, 503]) {
         assert.equal(response.headers.get('location'), null, 'no redirect to anything that could read as a confirmation');
         const html = await response.text();
         assert.match(html, NOT_SENT);
-        assert.match(html, /Votre message n&#39;a pas pu être envoyé/);
-        assert.match(html, /bouton de retour de votre navigateur/, 'the back button returns to the form with its text');
+        assert.match(html, /L&#39;envoi n&#39;a pas abouti/);
+        assert.match(html, /Revenez en arrière dans votre navigateur/, 'the back button returns to the form with its text');
         assert.doesNotMatch(html, /too_fast/, 'the reason stays between the two servers');
     });
 }
@@ -236,7 +247,7 @@ for (const [name, respond] of NOT_A_CONFIRMATION) {
         assert.match(await plain.text(), NOT_SENT);
 
         const scripted = await post({ message: 'Again.' }, { accept: 'application/json' });
-        assert.deepEqual(await scripted.json(), { ok: false });
+        assert.deepEqual(await scripted.json(), { received: false, note: fr.themeForms.basic.contact.error });
     });
 }
 
@@ -287,12 +298,12 @@ test('post: the secret never travels in clear', async () => {
 test('script: the page gets the outcome of this message as JSON, and can send again', async () => {
     const sent = await post({}, { accept: 'application/json' });
     assert.equal(sent.status, 200);
-    assert.deepEqual(await sent.json(), { ok: true });
+    assert.deepEqual(await sent.json(), { received: true, note: fr.themeForms.basic.contact.sent });
 
     mockCollector(() => new Response('{"reason":"malformed"}', { status: 422 }));
     const refused = await post({ message: 'Another one.' }, { accept: 'application/json' });
     assert.equal(refused.status, 422);
-    assert.deepEqual(await refused.json(), { ok: false }, 'the reason stays between the two servers');
+    assert.deepEqual(await refused.json(), { received: false, note: fr.themeForms.basic.contact.error }, 'the reason stays between the two servers');
 });
 
 test('post: a form posted from another website is refused before the API is asked', async () => {
@@ -311,11 +322,8 @@ test('post: the return path can never leave the website', async () => {
     assert.equal(safeReturnPath('/nous-%C3%A9crire/'), '/nous-%C3%A9crire/');
     assert.equal(safeReturnPath(undefined), '/');
 
-    const response = await post({ page: 'https://elsewhere.example/', locale: '"><script>' });
-    const location = new URL(response.headers.get('location')!, 'https://rome-billets.example');
-    assert.equal(location.searchParams.get('p'), '/');
-    assert.equal(location.searchParams.get('l'), 'en', 'a locale that is not one falls back');
-    assert.equal(forwarded[0].body.page, '/');
+    const context = printContext(DIALECT, 'contact', { token: TOKEN, locale: '"><script>', page: 'https://elsewhere.example/' });
+    assert.deepEqual(readContext(DIALECT, context), { token: TOKEN, locale: 'en', page: '/' }, 'whatever the field was made to carry');
 });
 
 test('body: a declared length over the limit is refused before a byte is read', async () => {
@@ -326,7 +334,7 @@ test('body: a declared length over the limit is refused before a byte is read', 
             controller.enqueue(new Uint8Array(1024));
         },
     });
-    const request = new Request('https://rome-billets.example/send-message', {
+    const request = new Request('https://rome-billets.example/api/contact', {
         method: 'POST',
         headers: { 'content-type': 'application/x-www-form-urlencoded', 'content-length': String(10 * 1024 * 1024) },
         body,
@@ -349,7 +357,7 @@ test('body: a chunked body with no length is cut at the limit, never read whole'
             cancelled = true;
         },
     });
-    const url = new URL('https://rome-billets.example/send-message');
+    const url = new URL('https://rome-billets.example/api/contact');
     const request = new Request(url, {
         method: 'POST',
         headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://rome-billets.example' },
@@ -358,7 +366,7 @@ test('body: a chunked body with no length is cut at the limit, never read whole'
     } as RequestInit);
     assert.equal(request.headers.get('content-length'), null);
 
-    const response = await handleContactRequest({ request, url });
+    const response = await handle({ request, url });
 
     assert.equal(response.status, 413);
     assert.equal(cancelled, true, 'the stream is cancelled, not drained');
@@ -368,7 +376,7 @@ test('body: a chunked body with no length is cut at the limit, never read whole'
 
 test('body: a lying Content-Length does not get more than the limit read', async () => {
     const big = new Uint8Array(200 * 1024).fill(97);
-    const request = new Request('https://rome-billets.example/send-message', {
+    const request = new Request('https://rome-billets.example/api/contact', {
         method: 'POST',
         headers: { 'content-type': 'application/x-www-form-urlencoded' },
         body: new ReadableStream<Uint8Array>({
@@ -386,8 +394,8 @@ test('body: a lying Content-Length does not get more than the limit read', async
 });
 
 test('body: only a form is read at all', async () => {
-    const url = new URL('https://rome-billets.example/send-message');
-    const response = await handleContactRequest({
+    const url = new URL('https://rome-billets.example/api/contact');
+    const response = await handle({
         request: new Request(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"a":1}' }),
         url,
     });
@@ -458,13 +466,6 @@ test('rate limiter: a fixed window per key that forgets what expired', () => {
     assert.equal(limiter.hit('a', 1001), true, 'a new window after the first expired');
 });
 
-test('other methods are refused', async () => {
-    const url = new URL('https://rome-billets.example/send-message');
-    const response = await handleContactRequest({ request: new Request(url, { method: 'PUT' }), url });
-
-    assert.equal(response.status, 405);
-});
-
 test('stamp: signed with the shared secret in the shape the API verifies', async () => {
     const now = Date.UTC(2026, 11, 13, 10, 0, 0);
     const stamp = await issueStamp(TOKEN, SECRET, now);
@@ -481,23 +482,35 @@ test('stamp: signed with the shared secret in the shape the API verifies', async
     assert.equal(await issueStamp(null, SECRET, now), null);
 });
 
-test('stamp: served on GET for a well-formed token only, and never cached', async () => {
-    const ask = (query: string): Promise<Response> => {
-        const url = new URL(`https://rome-billets.example/send-message${query}`);
-        return handleContactRequest({ request: new Request(url), url });
+test('stamp: served for a form token of this theme only, and never cached', async () => {
+    const ask = (context: string): Promise<Response> => {
+        const url = new URL(`https://rome-billets.example${ACTION}?form=${encodeURIComponent(context)}`);
+        return handle({ request: new Request(url), url });
     };
+    const context = printContext(DIALECT, 'contact', { token: TOKEN, locale: 'fr', page: '/fr/contact' })!;
 
-    const served = await ask(`?t=${TOKEN}`);
+    const served = await ask(context);
     assert.equal(served.status, 200);
     assert.equal(served.headers.get('cache-control'), 'no-store');
-    assert.match(((await served.json()) as { stamp: string }).stamp, /^s1\.42\./);
+    const { opened } = (await served.json()) as { opened: string };
+    assert.doesNotMatch(opened, /s1\./, 'nothing recognisable in it');
+    await post({ stamp: '' });
+    assert.equal(forwarded[0].body.stamp, null);
+
+    // Put back in the form, it reaches the API as it was signed.
+    const url = new URL(`https://rome-billets.example${ACTION}`);
+    await handle({ request: new Request(url, { method: 'POST', body: new URLSearchParams({ ...postedForm('basic', 'contact').fields, opened }) }), url });
+    const match = /^(s1\.42\.\d+\.[a-f0-9]{24})\.([a-f0-9]{64})$/.exec(String(forwarded[1].body.stamp));
+    assert.ok(match);
+    assert.equal(match[2], createHmac('sha256', SECRET).update(match[1]).digest('hex'));
 
     assert.equal((await ask('')).status, 400);
-    assert.equal((await ask('?t=forged')).status, 400);
+    assert.equal((await ask('forged')).status, 400);
+    assert.equal((await ask(TOKEN)).status, 400, 'the bare token is not what a page prints');
 
     delete process.env.FOUNDRY_CONTACT_SECRET;
-    assert.equal((await ask(`?t=${TOKEN}`)).status, 503);
-    assert.equal(forwarded.length, 0, 'a stamp never calls the API');
+    assert.equal((await ask(context)).status, 503);
+    assert.equal(forwarded.length, 2, 'a stamp never calls the API');
 });
 
 test('a redirect answered by the receiving end is not followed and is not a confirmation', async () => {
@@ -512,5 +525,5 @@ test('a redirect answered by the receiving end is not followed and is not a conf
 
     assert.equal(redirectMode, 'manual', 'never `follow`; `error` is refused by the Workers runtime');
     assert.equal(response.status, 502);
-    assert.deepEqual(await response.json(), { ok: false });
+    assert.deepEqual(await response.json(), { received: false, note: fr.themeForms.basic.contact.error });
 });

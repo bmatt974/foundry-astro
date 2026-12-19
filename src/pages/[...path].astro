@@ -53,7 +53,7 @@ export async function getStaticPaths() {
     // are listed in full.
     // The same two filters, as applied above, are what says whether
     // the tree is the whole website (read by `write-edge-config`).
-    const { buildScope, recordBuildRoutes, recordBuildScope, toBuildRoutes } = await import('../lib/build-routes');
+    const { buildScope, recordBuildRoutes, recordBuildScope, recordBuildTemplate, toBuildRoutes } = await import('../lib/build-routes');
     const scope = buildScope(refs, pathsGlob);
     recordBuildScope(`dist/${hostname}`, scope);
     const isFiltered = scope.filtered;
@@ -61,6 +61,9 @@ export async function getStaticPaths() {
         ? (await fetchSitemapUrls(hostname, {})).filter((url) => url.kind === 'redirect')
         : [];
     const website = await fetchWebsiteByHost(hostname);
+    if (website) {
+        recordBuildTemplate(`dist/${hostname}`, website.website.template);
+    }
     const hostnameOf = (locale: string | undefined): string =>
         website?.locales.find((row) => row.locale === locale)?.hostname ?? hostname;
     recordBuildRoutes(`dist/${hostname}`, toBuildRoutes([...urls.filter((url) => !isFiltered || url.kind !== 'redirect'), ...redirects], hostnameOf));

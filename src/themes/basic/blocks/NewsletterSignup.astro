@@ -2,20 +2,23 @@
 /**
  * Newsletter sign-up: plain Tailwind stack.
  *
- * A plain HTML form posting to this website's own server side
- * (`lib/newsletter.ts`): it works with no script. The address
- * subscribes; the partner-offers box is a separate, optional choice
- * and is never ticked by the markup. Every sentence the visitor agrees
- * to (intro, box, legal line) comes from the API payload and travels
- * back sealed in `wording`; the dictionaries only label the controls
- * and the two status lines, which stay hidden until the block's script
- * shows one.
+ * A plain HTML form posting to this website's own server side: it
+ * works with no script. Where it posts and what its fields are called
+ * is this theme's dialect (`form-dialect.ts`). The address subscribes;
+ * the partner-offers box is a separate, optional choice and is never
+ * ticked by the markup. Every sentence the visitor agrees to (intro,
+ * box, legal line) comes from the API payload and travels back sealed;
+ * the dictionaries only label the controls and word the outcome, told as
+ * in the contact form.
  */
 import type { PageBlock } from '../../../lib/foundry';
-import { NEWSLETTER_SIGNUP_SCRIPT, NEWSLETTER_SIGNUP_STYLE, parseNewsletterSignup } from '../../../lib/blocks/newsletter-signup';
-import { NEWSLETTER_STATUS_ERROR, NEWSLETTER_STATUS_PENDING } from '../../../lib/newsletter-paths';
-import { useTranslations } from '../../../lib/i18n/index';
+import { parseNewsletterSignup } from '../../../lib/blocks/newsletter-signup';
+import { occurrence } from '../../../lib/forms/occurrence';
+import { printForm } from '../../../lib/forms/submission';
+import { useTranslations, type ThemeFormKey } from '../../../lib/i18n/index';
 import Markdown from '../components/Markdown.astro';
+import dialect from '../form-dialect';
+import formsScript from '../scripts/forms.js?url&no-inline';
 
 interface Props {
     block: PageBlock;
@@ -25,40 +28,34 @@ const { block } = Astro.props;
 const form = parseNewsletterSignup(block);
 const locale = Astro.locals.locale ?? 'en';
 const t = useTranslations(locale, Astro.locals.wording ?? null);
+const say = (key: ThemeFormKey<'basic'>): string => t(`themeForms.basic.${key}`);
+const wire = printForm(dialect, 'newsletter', form, { locale, page: Astro.url.pathname });
+const needsScript = wire !== null && occurrence(Astro.locals, 'forms.js') === 1;
 ---
 
-{form !== null && (
-    <section class="my-8 rounded border border-gray-200 p-6">
+{form !== null && wire !== null && (
+    <section class="form-panel my-8 rounded border border-gray-200 p-6">
         {form.title && (
             <h2 id={form.anchorId} class="text-xl font-semibold mb-3">{form.title}</h2>
         )}
         <Markdown text={form.intro} class="text-gray-800 mb-4" />
-        <style is:inline set:html={NEWSLETTER_SIGNUP_STYLE}></style>
-        <p data-signup-status={NEWSLETTER_STATUS_PENDING} role="status" tabindex="-1" hidden class="mb-4 rounded border border-gray-300 bg-gray-50 p-4">{t('newsletterSignup.pending')}</p>
-        <p data-signup-status={NEWSLETTER_STATUS_ERROR} role="alert" tabindex="-1" hidden class="mb-4 rounded border border-gray-300 bg-gray-50 p-4">{t('newsletterSignup.error')}</p>
-        <form method="post" action={form.action} accept-charset="UTF-8" data-signup-form class="space-y-4">
-            <input type="hidden" name="token" value={form.token} />
-            <input type="hidden" name="stamp" value="" />
-            <input type="hidden" name="page" value={Astro.url.pathname} />
-            <input type="hidden" name="locale" value={locale} />
-            <input type="hidden" name="wording" value={form.wording} />
-            <div>
-                <label for={`signup-email-${form.uid}`} class="block text-sm font-medium text-gray-700">{t('newsletterSignup.emailLabel')} <span class="font-normal text-gray-500">({t('newsletterSignup.required')})</span></label>
-                <input type="email" id={`signup-email-${form.uid}`} name="email" required maxlength={form.limits.email} autocomplete="email" class="mt-1 block w-full rounded border border-gray-300 px-3 py-2" />
-            </div>
-            <div data-signup-alt aria-hidden="true">
-                <label for={`signup-${form.honeypot}-${form.uid}`}>{t('newsletterSignup.leaveEmpty')}</label>
-                <input type="text" id={`signup-${form.honeypot}-${form.uid}`} name={form.honeypot} value="" tabindex="-1" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" />
-            </div>
-            <div class="flex items-start gap-2">
-                <input type="checkbox" id={`signup-partners-${form.uid}`} name="partner_offers" value="1" class="mt-1" />
-                <label for={`signup-partners-${form.uid}`} class="text-sm text-gray-700">{form.partnerLabel} <span class="font-normal text-gray-500">({t('newsletterSignup.optional')})</span></label>
-            </div>
-            <div>
-                <button type="submit" class="rounded bg-gray-900 px-4 py-2 font-medium text-white">{t('newsletterSignup.submit')}</button>
-            </div>
+        <form method="post" action={wire.action} class="space-y-4">
+            <input type="hidden" name="agreed" value={wire.wording} />
+            <label for={`reader-${form.uid}`} class="block text-sm font-medium text-gray-700">
+                <span>{say('newsletter.email')} ({t('newsletterSignup.required')})</span>
+                <input type="email" id={`reader-${form.uid}`} name="reader" required maxlength={form.limits.email} autocomplete="email" class="mt-1 block w-full rounded border border-gray-300 px-3 py-2" />
+            </label>
+            <span class="sr-only" aria-hidden="true"><label for={`aside-${form.uid}`}>{say('trap')} <input type="text" id={`aside-${form.uid}`} name="aside" tabindex="-1" autocomplete="off" /></label></span>
+            <label for={`partners-${form.uid}`} class="flex items-start gap-2 text-sm text-gray-700">
+                <input type="checkbox" id={`partners-${form.uid}`} name="partners" value={dialect.newsletter.partnerOffersValue} class="mt-1" />
+                <span>{form.partnerLabel} ({t('newsletterSignup.optional')})</span>
+            </label>
+            <input type="hidden" name="form" value={wire.context} />
+            <input type="hidden" name="opened" />
+            <button class="rounded bg-gray-900 px-4 py-2 font-medium text-white">{say('newsletter.submit')}</button>
         </form>
+        <output class="mt-4 block rounded border border-gray-300 bg-gray-50 p-4 empty:hidden" data-unsent={say('newsletter.error')}></output>
         <Markdown text={form.legal} class="mt-4 text-sm text-gray-500" />
-        <script is:inline set:html={NEWSLETTER_SIGNUP_SCRIPT}></script>
+        {needsScript && <script type="module" src={formsScript} is:inline></script>}
     </section>
 )}

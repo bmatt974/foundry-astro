@@ -1,3 +1,42 @@
+/** What every theme says around its two forms. */
+export interface ThemeFormWords {
+    contact: {
+        name: string;
+        email: string;
+        subject: string;
+        message: string;
+        submit: string;
+        /** Said once the server side confirmed the message was stored. */
+        sent: string;
+        /** Said whenever it did not; never says why. */
+        error: string;
+    };
+    newsletter: {
+        email: string;
+        submit: string;
+        /** The request was taken: same sentence for a new, a pending and a subscribed address. */
+        sent: string;
+        /** It was not; never says why. */
+        error: string;
+    };
+    /** Label of the field no person should fill, for whoever sees it without the styles. */
+    trap: string;
+    /** Link back to the page, under the confirmation shown without JavaScript. */
+    back: string;
+    /** Under the failure page shown without JavaScript: the form is one step back, with its text. */
+    errorBack: string;
+}
+
+/** Why the address is asked, read with the field. */
+interface EmailHint {
+    contact: { emailHint: string };
+}
+
+/** The subjects of a theme that offers a list; the slugs are the API's. */
+interface Subjects {
+    contact: { subjects: { general: string; report_content: string; my_data: string } };
+}
+
 /**
  * Shape of the localized strings dictionary, shared by every theme.
  *
@@ -360,27 +399,12 @@ export interface Dictionary {
      * wording of the partner-offers box and the legal line are the
      * API's (`newsletter_signup` payload) and are stored as proof of
      * consent; none of them may be written in a dictionary.
-     *
-     * Contact form block: labels of the form's controls and its two
-     * status lines. The intro sentence above the form is the API's
-     * (`contact_form` payload); the subject SLUGS are the API's too,
-     * and only their visible labels live here.
      */
     newsletterSignup: {
-        emailLabel: string;
         /** Printed after the label of the address field. */
         required: string;
         /** Printed after the API's wording of the partner-offers box. */
         optional: string;
-        submit: string;
-        /** The request was taken: same sentence for a new, a pending and a subscribed address. */
-        pending: string;
-        /** It was not; never says why. */
-        error: string;
-        /** Under the failure page shown without JavaScript. */
-        errorBack: string;
-        /** Label of the field no person should fill, for whoever sees it without the styles. */
-        leaveEmpty: string;
         /**
          * The page of a link that was only opened: a question and its
          * button. Opening a link changes nothing; the button does.
@@ -406,32 +430,34 @@ export interface Dictionary {
         back: string;
     };
     contactForm: {
-        nameLabel: string;
-        emailLabel: string;
-        /** Why the address is asked, read with the field. */
-        emailHint: string;
-        subjectLabel: string;
-        messageLabel: string;
         /** Printed after the label of a field that may stay empty. */
         optional: string;
         /** Printed after the label of a field that may not. */
         required: string;
-        submit: string;
-        /** Shown once the server side confirmed the message was stored. */
-        sent: string;
-        /** Shown whenever it did not; never says why. */
-        error: string;
-        /** Link under the confirmation page shown without JavaScript. */
-        sentBack: string;
-        /** Under the failure page shown without JavaScript: the back button keeps the text. */
-        errorBack: string;
-        /** Label of the field no person should fill, for whoever sees it without the styles. */
-        leaveEmpty: string;
-        subjects: {
-            general: string;
-            report_content: string;
-            my_data: string;
-        };
+    };
+    /**
+     * The words of the two forms, per theme: labels, the outcome, the
+     * pages shown without JavaScript. No sentence is in two themes: a
+     * common one would tie together websites of different looks.
+     *
+     * Where the imitated CMS has its own default sentence, it is that
+     * one, in the project's published translation (read 2026-12-19):
+     *   drupal-bartik  Drupal core 10.5.0, Simplenews 4.1.0 and
+     *                  Honeypot 2.2.0, files of
+     *                  https://ftp.drupal.org/files/translations/all/
+     *   wp-classic     Contact Form 7 (contact) and MailPoet
+     *                  (newsletter), stable, exported from
+     *                  https://translate.wordpress.org/projects/wp-plugins/
+     * A sentence the project leaves untranslated, or that two projects
+     * translate alike, is our own in that language; so are the subjects,
+     * the two back lines of wp-classic, `errorBack` of drupal-bartik
+     * and everything in basic and bootstrap-classic.
+     */
+    themeForms: {
+        basic: ThemeFormWords & EmailHint & Subjects;
+        'wp-classic': ThemeFormWords & Subjects;
+        'drupal-bartik': ThemeFormWords;
+        'bootstrap-classic': ThemeFormWords & EmailHint & Subjects;
     };
     /**
      * Travel meta-search block — form-control chrome around the

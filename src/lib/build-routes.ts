@@ -83,6 +83,28 @@ export function readBuildScope(buildRoot: string): BuildScope | null {
     }
 }
 
+export const BUILD_TEMPLATE_FILE = 'build-template.json';
+
+/**
+ * The theme the pages were written with, as the CMS named it when the
+ * build listed them: an edge deployment reads the forms of those pages
+ * with it, so it must not be guessed a second time.
+ */
+export function recordBuildTemplate(buildRoot: string, template: string | null): void {
+    fs.mkdirSync(buildRoot, { recursive: true });
+    fs.writeFileSync(path.join(buildRoot, BUILD_TEMPLATE_FILE), JSON.stringify({ template }));
+}
+
+/** The record; null when the build left none. Its `template` is null for a website that names no theme. */
+export function readBuildTemplate(buildRoot: string): { template: string | null } | null {
+    try {
+        const { template } = JSON.parse(fs.readFileSync(path.join(buildRoot, BUILD_TEMPLATE_FILE), 'utf-8')) as { template?: unknown };
+        return template === null || typeof template === 'string' ? { template } : null;
+    } catch {
+        return null;
+    }
+}
+
 export function recordBuildRoutes(buildRoot: string, routes: BuildRoute[]): void {
     fs.mkdirSync(buildRoot, { recursive: true });
     fs.writeFileSync(path.join(buildRoot, BUILD_ROUTES_FILE), JSON.stringify(routes));

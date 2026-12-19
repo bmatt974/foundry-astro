@@ -2,6 +2,7 @@
 import { defineConfig, passthroughImageService } from 'astro/config';
 import node from '@astrojs/node';
 import tailwindcss from '@tailwindcss/vite';
+import { resolveBuildTemplate } from './src/lib/build-template.ts';
 import { allowsThemeSwitch } from './src/lib/theme-switch.ts';
 
 // `astro.config.mjs` runs in raw Node before Vite, so `import.meta.env`
@@ -215,6 +216,33 @@ function devSsrForPrerenderedRoutes(isPreviewBuild) {
     };
 }
 
+/**
+ * Pins the theme of a public build of one website, however the build
+ * was started (`build:site`, or `astro build` with the hostname in the
+ * environment). A preview build answers every website, so it keeps
+ * every theme; so does a build that names no website.
+ *
+ * @param {boolean} isPreviewBuild
+ * @returns {import('astro').AstroIntegration}
+ */
+function pinTheme(isPreviewBuild) {
+    return {
+        name: 'pin-theme',
+        hooks: {
+            'astro:config:setup': async ({ command, updateConfig, logger }) => {
+                if (command !== 'build' || isPreviewBuild || !buildHostname) {
+                    return;
+                }
+                const template = await resolveBuildTemplate(buildHostname, process.env.FOUNDRY_API_URL ?? 'http://foundry.test/api/v1');
+                logger.info(`${buildHostname} is built with the theme ${template} only.`);
+                updateConfig({ vite: { define: { __ACTIVE_TEMPLATE__: JSON.stringify(template) } } });
+            },
+        },
+    };
+}
+
+const isPreviewBuild = allowsThemeSwitch({ isDev: false, previewToken: process.env.FOUNDRY_PREVIEW_TOKEN });
+
 // https://astro.build/config
 export default defineConfig({
     // SSR everywhere — every page hits the headless API per request,
@@ -226,7 +254,7 @@ export default defineConfig({
     adapter: node({ mode: 'standalone' }),
     outDir,
     redirects: staticRedirects,
-    integrations: [devSsrForPrerenderedRoutes(allowsThemeSwitch({ isDev: false, previewToken: process.env.FOUNDRY_PREVIEW_TOKEN }))],
+    integrations: [devSsrForPrerenderedRoutes(isPreviewBuild), pinTheme(isPreviewBuild)],
 
     // The dev toolbar injects a custom element + shadow DOM into
     // every page. Its global event listeners can interfere with
@@ -255,15 +283,12 @@ export default defineConfig({
     },
     vite: {
         plugins: [tailwindcss()],
-        // Inline `WEBSITE_BUILD_TEMPLATE` as a literal so the theme
-        // registry's `if/else` branches collapse via Rollup DCE in
-        // production builds — no `import.meta.env` lookup at runtime,
-        // and unused theme `import()` chunks (and their CSS!) get
-        // tree-shaken out. Empty string is the fallback for builds
-        // that didn't pin a template (e.g. `astro build` invoked
-        // directly without `build-site.mjs`).
+        // A literal, so the theme registry's `if/else` branches collapse
+        // in a build of one website and the other themes (their CSS and
+        // scripts included) are tree-shaken out. Empty keeps every
+        // theme; `pinTheme` above replaces it for a public build.
         define: {
-            __ACTIVE_TEMPLATE__: JSON.stringify(process.env.WEBSITE_BUILD_TEMPLATE ?? ''),
+            __ACTIVE_TEMPLATE__: JSON.stringify(''),
         },
         server: {
             // Multi-tenant dev needs to accept arbitrary Host headers

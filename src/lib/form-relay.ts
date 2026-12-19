@@ -1,9 +1,8 @@
 /**
  * What the server side of every form of a website shares: the contact
- * form (`contact-form.ts`) and the newsletter sign-up
- * (`newsletter.ts`) both receive the visitor's request on a root-level
- * path of this website and forward it to the Foundry API. A browser
- * never talks to Foundry.
+ * form (`contact-form.ts`) and the newsletter (`newsletter.ts`) are
+ * both forwarded to the Foundry API by the website's own code. A
+ * browser never talks to Foundry.
  *
  * Kept here, once:
  *   - where Foundry is and how it is authenticated (the one secret
@@ -14,8 +13,10 @@
  *   - who the sender is (an address the visitor does not write) and
  *     the first, in-process rate limits;
  *   - reading a posted form without ever holding more than a few
- *     kilobytes;
- *   - the bare page shown when no theme is resolved.
+ *     kilobytes.
+ *
+ * Nothing here reaches a browser: what a visitor is answered is written
+ * by the theme's form dialect (`forms/dialect.ts`).
  *
  * What the visitor is told is decided by each form, on Foundry's
  * EXPLICIT answer only: a bare 2xx from a proxy or a login page is
@@ -24,6 +25,7 @@
 import { getVisitorCountry } from './affiliate.ts';
 import { trustedClientAddress } from './client-address.ts';
 import { eventsUrl, type EventsEndpoint } from './events-url.ts';
+import type { FormKind } from './forms/dialect.ts';
 import { lookupCountry } from './geoip.ts';
 import { normaliseHost } from './host.ts';
 
@@ -174,6 +176,14 @@ function hex(bytes: Uint8Array): string {
     return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+/** `f1.{website}.{issued}.{signature}`, as the API prints it in a form. */
+const FORM_TOKEN = /^f1\.(\d{1,18})\.\d{1,12}\.[a-f0-9]{64}$/;
+
+/** Shaped like a form token of ours; whether it is genuine is Foundry's call. */
+export function isFormToken(token: string | null | undefined): boolean {
+    return FORM_TOKEN.test(token ?? '');
+}
+
 /**
  * Sign a timing stamp for the website a form token names:
  * `s1.{website}.{issued}.{nonce}.{signature}`, the shape
@@ -181,7 +191,7 @@ function hex(bytes: Uint8Array): string {
  * shaped like one of ours; whether it is genuine is Foundry's call.
  */
 export async function issueStamp(formToken: string | null, secret: string, now: number = Date.now()): Promise<string | null> {
-    const match = /^f1\.(\d{1,18})\.\d{1,12}\.[a-f0-9]{64}$/.exec(formToken ?? '');
+    const match = FORM_TOKEN.exec(formToken ?? '');
     if (!match) {
         return null;
     }
@@ -189,12 +199,6 @@ export async function issueStamp(formToken: string | null, secret: string, now: 
     const payload = `s1.${match[1]}.${Math.floor(now / 1000)}.${nonce}`;
 
     return `${payload}.${await hmacHex(payload, secret)}`;
-}
-
-/** The answer to `GET /{path}?t={form token}`: a stamp, asked by the page's script. */
-export async function stampResponse(formToken: string | null, secret: string | null): Promise<Response> {
-    const stamp = secret ? await issueStamp(formToken, secret) : null;
-    return stamp ? json({ stamp }, 200) : json({ stamp: null }, secret ? 400 : 503);
 }
 
 /**
@@ -214,29 +218,38 @@ export function safeLocale(raw: unknown): string {
     return typeof raw === 'string' && /^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})?$/.test(raw) ? raw : 'en';
 }
 
+/** What a receipt confirms, and where its reader goes back to. */
+export interface Receipt {
+    kind: FormKind;
+    locale: string;
+    page: string;
+}
+
 /**
  * The receipt of one stored submission: what lets the confirmation
  * page be shown, to the visitor who was just redirected and for a few
- * minutes only. It signs the locale and the page it carries, so the
- * confirmation cannot be rewritten into a link elsewhere.
+ * minutes only. Everything it carries is signed, so the confirmation
+ * cannot be rewritten into a link elsewhere.
  */
-export async function issueReceipt(locale: string, page: string, secret: string, now: number = Date.now()): Promise<string> {
-    const payload = `r1.${Math.floor(now / 1000)}.${hex(crypto.getRandomValues(new Uint8Array(8)))}`;
+export async function issueReceipt(receipt: Receipt, secret: string, now: number = Date.now()): Promise<string> {
+    const nonce = hex(crypto.getRandomValues(new Uint8Array(8)));
+    const payload = `${receipt.kind}|${receipt.locale}|${receipt.page}|r1.${Math.floor(now / 1000)}.${nonce}`;
 
-    return `${payload}.${await hmacHex(`${payload}|${locale}|${page}`, secret)}`;
+    return `${payload}.${await hmacHex(payload, secret)}`;
 }
 
-export async function isReceiptValid(receipt: string | null, locale: string, page: string, secret: string, now: number = Date.now()): Promise<boolean> {
-    const match = /^(r1\.(\d{1,12})\.[a-f0-9]{16})\.([a-f0-9]{64})$/.exec(receipt ?? '');
-    if (!match) {
-        return false;
+/** The receipt when it is genuine and recent, null otherwise. */
+export async function readReceipt(signed: string | null, secret: string | null, now: number = Date.now()): Promise<Receipt | null> {
+    const match = /^((contact|newsletter)\|([^|]+)\|([^|]+)\|r1\.(\d{1,12})\.[a-f0-9]{16})\.([a-f0-9]{64})$/.exec(signed ?? '');
+    if (!match || secret === null) {
+        return null;
     }
-    const age = Math.floor(now / 1000) - Number(match[2]);
-    if (age < 0 || age > RECEIPT_MAX_AGE_SECONDS) {
-        return false;
+    const age = Math.floor(now / 1000) - Number(match[5]);
+    if (age < 0 || age > RECEIPT_MAX_AGE_SECONDS || !timingSafeEqual(match[6], await hmacHex(match[1], secret))) {
+        return null;
     }
 
-    return timingSafeEqual(match[3], await hmacHex(`${match[1]}|${locale}|${page}`, secret));
+    return { kind: match[2] as FormKind, locale: safeLocale(match[3]), page: safeReturnPath(match[4]) };
 }
 
 function timingSafeEqual(left: string, right: string): boolean {
@@ -250,82 +263,30 @@ function timingSafeEqual(left: string, right: string): boolean {
     return difference === 0;
 }
 
-/**
- * The 303 that takes a visitor without JavaScript to the confirmation
- * page of the submission Foundry just stored (so a reload does not
- * resend), and the check of what it carries when that page is asked.
- */
-export async function receiptRedirect(url: URL, locale: string, returnPath: string, secret: string): Promise<Response> {
-    const query = new URLSearchParams({
-        r: await issueReceipt(locale, returnPath, secret),
-        l: locale,
-        p: returnPath,
-    });
-
-    return seeOther(`${url.pathname}?${query.toString()}`);
-}
-
-/** The locale and page of a receipt URL, with whether the receipt holds. */
-export async function readReceipt(url: URL, secret: string | null): Promise<{ valid: boolean; locale: string; returnPath: string }> {
-    const locale = safeLocale(url.searchParams.get('l'));
-    const returnPath = safeReturnPath(url.searchParams.get('p'));
-    const valid = secret !== null && await isReceiptValid(url.searchParams.get('r'), locale, returnPath, secret);
-
-    return { valid, locale, returnPath };
-}
-
+/** To a path of this origin only: anything a browser could read as another website goes home instead. */
 export function seeOther(location: string): Response {
-    return new Response(null, { status: 303, headers: { Location: location, 'Cache-Control': 'no-store' } });
+    const path = /^\/(?![\/\\])/.test(location) ? location : '/';
+
+    return new Response(null, { status: 303, headers: { Location: path, 'Cache-Control': 'no-store' } });
 }
 
-export function wantsJson(request: Request): boolean {
-    return (request.headers.get('accept') ?? '').includes('application/json');
+/** A page outside the website's own: never cached, never indexed. */
+export function htmlPage(html: string, status: number): Response {
+    const response = uncached(html, 'text/html; charset=utf-8', status);
+    response.headers.set('X-Robots-Tag', 'noindex');
+
+    return response;
 }
 
-export function json(body: unknown, status: number): Response {
-    return new Response(JSON.stringify(body), {
-        status,
-        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
-    });
+export function uncached(body: string, contentType: string, status: number): Response {
+    return new Response(body, { status, headers: { 'Content-Type': contentType, 'Cache-Control': 'no-store' } });
 }
 
 export function escapeHtml(text: string): string {
     return text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 }
 
-/**
- * The page a visitor lands on outside any page of the website: one
- * sentence and a way back. Deliberately bare: it is rendered before
- * any tenant is resolved, so it has no theme, and it is never indexed
- * nor cached.
- *
- * @param args.way  what follows the sentence, already HTML
- */
-export function barePage(args: { locale: string; sentence: string; role: 'status' | 'alert'; way: string; status: number }): Response {
-    const html = `<!doctype html>
-<html lang="${escapeHtml(args.locale)}">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex, nofollow">
-<title>${escapeHtml(args.sentence)}</title>
-<style>body{font:1rem/1.5 system-ui,sans-serif;max-width:36rem;margin:15vh auto;padding:0 1.25rem;color:#1a1a1a}</style>
-</head>
-<body>
-<main>
-<p role="${args.role}">${escapeHtml(args.sentence)}</p>
-${args.way}
-</main>
-</body>
-</html>`;
-
-    return new Response(html, {
-        status: args.status,
-        headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' },
-    });
-}
-
-/** A link back to a page of this website, for under a bare page's sentence. */
+/** A link back to a page of this website, for under the sentence of an outcome page. */
 export function backLink(returnPath: string, label: string): string {
     return `<p><a href="${escapeHtml(returnPath)}">${escapeHtml(label)}</a></p>`;
 }
@@ -376,7 +337,8 @@ export async function readBodyCapped(request: Request, maxBytes: number = MAX_BO
             }
             received += value.byteLength;
             if (received > maxBytes) {
-                await reader.cancel().catch(() => undefined);
+                // Not awaited: on a copy of a request it only settles once the original is dropped too.
+                void reader.cancel().catch(() => undefined);
                 return 413;
             }
             chunks.push(value);
@@ -396,8 +358,8 @@ export async function readBodyCapped(request: Request, maxBytes: number = MAX_BO
 }
 
 /** Only what an HTML form or `fetch(URLSearchParams)` sends: refused before a byte is read. */
-function isFormContentType(contentType: string): boolean {
-    const type = contentType.split(';')[0].trim().toLowerCase();
+export function isFormContentType(contentType: string | null): boolean {
+    const type = (contentType ?? '').split(';')[0].trim().toLowerCase();
     return type === 'application/x-www-form-urlencoded' || type === 'multipart/form-data';
 }
 
@@ -429,18 +391,11 @@ export function formText(form: FormData, name: string): string | null {
     return typeof value === 'string' && value !== '' ? value.slice(0, MAX_FIELD_CHARS) : null;
 }
 
-/**
- * Every field of the form that is the visitor's own, as typed: which
- * one is the honeypot is Foundry's knowledge, not this server's.
- */
-export function visitorFields(form: FormData, controlFields: readonly string[], maxFields: number): Record<string, string> {
-    const fields: Record<string, string> = {};
-    for (const [name, value] of form.entries()) {
-        if (typeof value !== 'string' || controlFields.includes(name)) continue;
-        if (Object.keys(fields).length >= maxFields) break;
-        fields[name] = value.slice(0, MAX_FIELD_CHARS);
-    }
-    return fields;
+/** A request to one of the website's forms, as the runtime hands it over. */
+export interface FormRequest {
+    request: Request;
+    url: URL;
+    clientAddress?: string | null;
 }
 
 export interface Visitor {

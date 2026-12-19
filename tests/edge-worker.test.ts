@@ -19,6 +19,7 @@ import { __resetLinkMapCache } from '../src/lib/affiliate.ts';
 import { __resetContactRateLimits } from '../src/lib/contact-form.ts';
 import { __resetNewsletterRateLimits } from '../src/lib/newsletter.ts';
 import { __resetSearchMapCache } from '../src/lib/search-map.ts';
+import { TOKEN, postedForm } from './support/posted-form.ts';
 import worker, { handleEdgeRequest, type EdgeEnv } from '../src/edge/worker.ts';
 
 const BROWSER_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
@@ -30,7 +31,7 @@ const LINK_MAP = {
 
 const realFetch = globalThis.fetch;
 const realWarn = console.warn;
-const SETTINGS = ['FOUNDRY_EVENTS_URL', 'FOUNDRY_API_URL', 'FOUNDRY_CONTACT_SECRET', 'TRUSTED_CLIENT_IP_HEADER'] as const;
+const SETTINGS = ['FOUNDRY_EVENTS_URL', 'FOUNDRY_API_URL', 'FOUNDRY_CONTACT_SECRET', 'TRUSTED_CLIENT_IP_HEADER', 'WEBSITE_TEMPLATE'] as const;
 const savedSettings = Object.fromEntries(SETTINGS.map((name) => [name, process.env[name]]));
 
 interface World {
@@ -89,6 +90,7 @@ beforeEach(() => {
     for (const name of SETTINGS) {
         delete process.env[name];
     }
+    process.env.WEBSITE_TEMPLATE = 'wp-classic';
 });
 
 afterEach(() => {
@@ -185,16 +187,16 @@ test('a declared crawler on a click path is refused before anything is read', as
 
 test('the contact form is answered by the worker with the secret read at request time', async () => {
     const w = world(() => { throw new Error('nothing leaves for the network'); });
-    const token = `f1.42.1797156000.${'a'.repeat(64)}`;
+    const asked = `comment_form=${postedForm('wp-classic', 'contact').fields.comment_form}`;
 
     // No secret yet: the module was loaded long ago and still says "not configured".
-    const before = await handleEdgeRequest(get(`/form-submit?t=${token}`), w.env, w.ctx);
+    const before = await handleEdgeRequest(get(`/wp-json/contact-form-7/v1/contact-forms/5/feedback?${asked}`), w.env, w.ctx);
     assert.equal(before.status, 503);
 
     process.env.FOUNDRY_CONTACT_SECRET = 'test-secret-not-a-real-one';
-    const after = await handleEdgeRequest(get(`/form-submit?t=${token}`), w.env, w.ctx);
+    const after = await handleEdgeRequest(get(`/wp-json/contact-form-7/v1/contact-forms/5/feedback?${asked}`), w.env, w.ctx);
     assert.equal(after.status, 200);
-    assert.match(((await after.json()) as { stamp: string }).stamp, /^s1\.42\.\d+\.[a-f0-9]{24}\.[a-f0-9]{64}$/);
+    assert.match(((await after.json()) as { data: { time: string } }).data.time, /^[a-f0-9]{100,}$/);
 
     assert.deepEqual(w.assetRequests, [], 'never handed to the static files');
 });
@@ -202,9 +204,9 @@ test('the contact form is answered by the worker with the secret read at request
 test('the newsletter path is answered by the worker, not by the static files', async () => {
     const w = world(() => { throw new Error('nothing leaves for the network'); });
 
-    const response = await handleEdgeRequest(get('/newsletter-signup?t=x'), w.env, w.ctx);
+    const response = await handleEdgeRequest(get('/newsletter-signup?k=x'), w.env, w.ctx);
 
-    assert.notEqual(response.status, 404);
+    assert.match(await response.text(), /wp-die-message/, 'a page of the theme, not a file');
     assert.deepEqual(w.assetRequests, []);
 });
 
@@ -256,13 +258,13 @@ test('a path under a redirect prefix that is not a click goes back to the static
 test('form paths with a trailing slash are answered by the worker, never by the static files', async () => {
     process.env.FOUNDRY_CONTACT_SECRET = 'test-secret-not-a-real-one';
     const w = world(() => { throw new Error('nothing leaves for the network'); });
-    const token = `f1.42.1797156000.${'a'.repeat(64)}`;
+    const asked = `comment_form=${postedForm('wp-classic', 'contact').fields.comment_form}`;
 
-    const contact = await handleEdgeRequest(get(`/form-submit/?t=${token}`), w.env, w.ctx);
+    const contact = await handleEdgeRequest(get(`/wp-json/contact-form-7/v1/contact-forms/5/feedback/?${asked}`), w.env, w.ctx);
     assert.equal(contact.status, 200);
 
-    const newsletter = await handleEdgeRequest(get('/newsletter-signup/?t=x'), w.env, w.ctx);
-    assert.notEqual(newsletter.status, 404);
+    const newsletter = await handleEdgeRequest(get('/wp-admin/admin-post.php/?subscriber_form=x'), w.env, w.ctx);
+    assert.equal(newsletter.status, 400);
 
     assert.deepEqual(w.assetRequests, []);
 });
@@ -281,16 +283,9 @@ function postForm(path: string, fields: Record<string, string>, headers: Record<
     });
 }
 
-const CONTACT_FIELDS = {
-    token: `f1.42.1797156000.${'a'.repeat(64)}`,
-    stamp: '',
-    page: '/fr/contact',
-    locale: 'fr',
-    name: 'Jane Visitor',
-    email: 'visitor@placeholder.invalid',
-    message: 'Is the price still right?',
-    fq_a7: '',
-};
+/** The header the theme's script sends. */
+const SCRIPTED = { 'x-requested-with': 'XMLHttpRequest' };
+const CONTACT_FIELDS = postedForm('wp-classic', 'contact').fields;
 
 test('a contact message is forwarded by the worker to the events address, with the secret and the visitor address of the edge', async () => {
     process.env.FOUNDRY_EVENTS_URL = 'https://relay.example/in';
@@ -298,10 +293,10 @@ test('a contact message is forwarded by the worker to the events address, with t
     process.env.TRUSTED_CLIENT_IP_HEADER = 'cf-connecting-ip';
     const w = world(() => new Response('{"status":"stored"}', { status: 200 }));
 
-    const response = await handleEdgeRequest(postForm('/form-submit', CONTACT_FIELDS, { accept: 'application/json' }), w.env, w.ctx);
+    const response = await handleEdgeRequest(postForm('/wp-json/contact-form-7/v1/contact-forms/5/feedback', CONTACT_FIELDS, SCRIPTED), w.env, w.ctx);
 
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { ok: true });
+    assert.equal(((await response.json()) as { success: boolean }).success, true);
     assert.equal(w.networkRequests.length, 1);
     assert.equal(w.networkRequests[0].url, 'https://relay.example/in/contact-messages');
     const headers = w.networkRequests[0].init?.headers as Record<string, string>;
@@ -315,10 +310,10 @@ test('a form whose forwarding is answered by a redirect is not stored: the 3xx i
     process.env.FOUNDRY_CONTACT_SECRET = 'test-secret-not-a-real-one';
     const w = world(() => new Response(null, { status: 302, headers: { location: 'https://elsewhere.example/login' } }));
 
-    const response = await handleEdgeRequest(postForm('/form-submit', CONTACT_FIELDS, { accept: 'application/json' }), w.env, w.ctx);
+    const response = await handleEdgeRequest(postForm('/wp-json/contact-form-7/v1/contact-forms/5/feedback', CONTACT_FIELDS, SCRIPTED), w.env, w.ctx);
 
     assert.equal(response.status, 502);
-    assert.deepEqual(await response.json(), { ok: false });
+    assert.equal(((await response.json()) as { success: boolean }).success, false);
     assert.equal(w.networkRequests.length, 1, 'the redirect target is never requested');
     assert.equal(w.networkRequests[0].init?.redirect, 'manual');
     assert.equal(response.headers.get('location'), null);
@@ -329,21 +324,13 @@ test('a form posted while the receiving end is unreachable answers an error of t
     process.env.FOUNDRY_CONTACT_SECRET = 'test-secret-not-a-real-one';
     const w = world(() => { throw new TypeError('fetch failed'); });
 
-    const response = await handleEdgeRequest(postForm('/form-submit', CONTACT_FIELDS, { accept: 'application/json' }), w.env, w.ctx);
+    const response = await handleEdgeRequest(postForm('/wp-json/contact-form-7/v1/contact-forms/5/feedback', CONTACT_FIELDS, SCRIPTED), w.env, w.ctx);
 
     assert.ok(response.status >= 500);
-    assert.deepEqual(await response.json(), { ok: false });
+    assert.equal(((await response.json()) as { success: boolean }).success, false);
 });
 
-const SIGNUP_FIELDS = {
-    token: `f1.42.1797156000.${'a'.repeat(64)}`,
-    stamp: '',
-    page: '/fr/colisee',
-    locale: 'fr',
-    wording: `eyJsYW5ndWFnZSI6ImZyIn0.${'b'.repeat(64)}`,
-    email: 'reader@placeholder.invalid',
-    fq_a7: '',
-};
+const SIGNUP_FIELDS = postedForm('wp-classic', 'newsletter', { page: '/fr/colisee' }).fields;
 
 test('a newsletter sign-up is forwarded by the worker to the events address and confirmed only when stored', async () => {
     process.env.FOUNDRY_EVENTS_URL = 'https://relay.example/in';
@@ -351,10 +338,10 @@ test('a newsletter sign-up is forwarded by the worker to the events address and 
     process.env.TRUSTED_CLIENT_IP_HEADER = 'cf-connecting-ip';
     const w = world(() => new Response('{"status":"stored"}', { status: 200, headers: { 'content-type': 'application/json' } }));
 
-    const response = await handleEdgeRequest(postForm('/list-signup', SIGNUP_FIELDS, { accept: 'application/json' }), w.env, w.ctx);
+    const response = await handleEdgeRequest(postForm('/wp-admin/admin-post.php', SIGNUP_FIELDS, SCRIPTED), w.env, w.ctx);
 
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { ok: true });
+    assert.equal(((await response.json()) as { success: boolean }).success, true);
     assert.equal(w.networkRequests.length, 1);
     assert.equal(w.networkRequests[0].url, 'https://relay.example/in/newsletter/subscriptions');
     assert.equal(w.networkRequests[0].init?.redirect, 'manual');
@@ -371,7 +358,7 @@ test('a newsletter sign-up posted on the trailing-slash path is answered the sam
     process.env.FOUNDRY_CONTACT_SECRET = 'test-secret-not-a-real-one';
     const w = world(() => new Response('{"status":"stored"}', { status: 200, headers: { 'content-type': 'application/json' } }));
 
-    const response = await handleEdgeRequest(postForm('/list-signup/', SIGNUP_FIELDS, { accept: 'application/json' }), w.env, w.ctx);
+    const response = await handleEdgeRequest(postForm('/wp-admin/admin-post.php/', SIGNUP_FIELDS, SCRIPTED), w.env, w.ctx);
 
     assert.equal(response.status, 200);
     assert.deepEqual(w.assetRequests, []);
@@ -382,10 +369,10 @@ test('a newsletter sign-up whose forwarding is answered by a redirect is not sto
     process.env.FOUNDRY_CONTACT_SECRET = 'test-secret-not-a-real-one';
     const w = world(() => new Response(null, { status: 302, headers: { location: 'https://elsewhere.example/login' } }));
 
-    const response = await handleEdgeRequest(postForm('/list-signup', SIGNUP_FIELDS, { accept: 'application/json' }), w.env, w.ctx);
+    const response = await handleEdgeRequest(postForm('/wp-admin/admin-post.php', SIGNUP_FIELDS, SCRIPTED), w.env, w.ctx);
 
     assert.equal(response.status, 502);
-    assert.deepEqual(await response.json(), { ok: false });
+    assert.equal(((await response.json()) as { success: boolean }).success, false);
     assert.equal(w.networkRequests.length, 1, 'the redirect target is never requested');
     assert.equal(w.networkRequests[0].init?.redirect, 'manual');
     assert.equal(response.headers.get('location'), null);
@@ -396,8 +383,30 @@ test('a newsletter sign-up posted while the receiving end is unreachable is not 
     process.env.FOUNDRY_CONTACT_SECRET = 'test-secret-not-a-real-one';
     const w = world(() => { throw new TypeError('fetch failed'); });
 
-    const response = await handleEdgeRequest(postForm('/list-signup', SIGNUP_FIELDS, { accept: 'application/json' }), w.env, w.ctx);
+    const response = await handleEdgeRequest(postForm('/wp-admin/admin-post.php', SIGNUP_FIELDS, SCRIPTED), w.env, w.ctx);
 
     assert.ok(response.status >= 500);
-    assert.deepEqual(await response.json(), { ok: false });
+    assert.equal(((await response.json()) as { success: boolean }).success, false);
+});
+
+test('a theme whose forms post to their own page: the post is answered, the page itself stays a file', async () => {
+    process.env.WEBSITE_TEMPLATE = 'drupal-bartik';
+    process.env.FOUNDRY_EVENTS_URL = 'https://relay.example/in';
+    process.env.FOUNDRY_CONTACT_SECRET = 'test-secret-not-a-real-one';
+    const w = world(() => new Response('{"status":"stored"}', { status: 200 }));
+
+    assert.equal((await handleEdgeRequest(get('/presentation/'), w.env, w.ctx)).status, 200);
+    assert.deepEqual(w.assetRequests, ['/presentation/']);
+
+    const { action, fields } = postedForm('drupal-bartik', 'contact', { page: '/presentation/' });
+    const sent = await handleEdgeRequest(postForm(action, fields), w.env, w.ctx);
+    assert.equal(sent.status, 303);
+    assert.match(sent.headers.get('location')!, /^\/presentation\/\?message=/);
+
+    const confirmation = await handleEdgeRequest(get(sent.headers.get('location')!), w.env, w.ctx);
+    assert.match(await confirmation.text(), /messages--status/);
+    assert.deepEqual(w.assetRequests, ['/presentation/'], 'neither was handed to the files');
+
+    const sealed = JSON.parse(String(w.networkRequests[0].init?.body));
+    assert.deepEqual([sealed.token, sealed.page, sealed.locale], [TOKEN, '/presentation/', 'fr']);
 });
