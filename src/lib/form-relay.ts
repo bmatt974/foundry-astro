@@ -127,7 +127,7 @@ export function relaySecret(): string | null {
 /**
  * An endpoint of the receiving end (`lib/events-url.ts`), the same
  * base as the click collector. Unlike a click, these requests carry
- * the shared secret and what a visitor typed: they are sent over https
+ * the deployment's secret and what a visitor typed: they are sent over https
  * only. Plain http is accepted for a loopback host alone (a
  * developer's own machine), where nothing leaves it. Any other URL
  * counts as no receiving end at all.

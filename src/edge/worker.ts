@@ -24,8 +24,10 @@
  *   FOUNDRY_EVENTS_URL        where clicks and forms are sent
  *                             (lib/events-url.ts). Called by this
  *                             worker only, never by a browser.
- *   FOUNDRY_CONTACT_SECRET    the secret shared with the receiving end,
- *                             a SECRET of the deployment.
+ *   FOUNDRY_CONTACT_SECRET    this website's own secret (the deployer
+ *                             derives one per website), sent with the
+ *                             forms and with the click beacon. A SECRET
+ *                             of the deployment.
  *   TRUSTED_CLIENT_IP_HEADER  `cf-connecting-ip` (lib/client-address.ts).
  *
  * They reach the modules through `process.env`, which the runtime

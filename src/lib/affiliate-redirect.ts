@@ -60,7 +60,9 @@ import {
     type ClickEventPayload,
 } from './affiliate.ts';
 import { isAffiliateProxyPrefix } from './affiliate-prefixes.ts';
+import { trustedClientAddress } from './client-address.ts';
 import { eventsUrl } from './events-url.ts';
+import { relaySecret, resolveEventsUrl } from './form-relay.ts';
 import { lookupCountry, parseClientIp } from './geoip.ts';
 import { fillSearchTemplate, parseSearchQuery } from './meta-search.ts';
 import { loadSearchMap } from './search-map.ts';
@@ -157,6 +159,7 @@ async function resolveClick(args: ClickArgs): Promise<Response> {
 
     return clickResponse({
         request,
+        clientAddress,
         waitUntil,
         partnerUrl: target.url,
         country,
@@ -209,6 +212,7 @@ async function redirectSearchClick(args: ClickArgs): Promise<Response> {
 
     return clickResponse({
         request,
+        clientAddress,
         waitUntil,
         partnerUrl,
         country,
@@ -245,17 +249,18 @@ async function resolveCountry(request: Request, clientAddress?: string | null): 
  */
 function clickResponse(args: {
     request: Request;
+    clientAddress?: string | null;
     waitUntil?: ((promise: Promise<unknown>) => void) | null;
     partnerUrl: string;
     country: string | null;
-    beacon: Omit<ClickEventPayload, 'click_id' | 'country' | 'ua_family' | 'user_agent' | 'referer_host' | 'referer_path'>;
+    beacon: Omit<ClickEventPayload, 'click_id' | 'country' | 'ua_family' | 'user_agent' | 'referer_host' | 'referer_path' | 'occurred_at' | 'ip'>;
 }): Response {
     const { request, waitUntil, partnerUrl, country } = args;
 
     const clickId = generateClickUlid();
     const location = injectSubId(partnerUrl, clickId);
 
-    const collectorUrl = resolveCollectorUrl();
+    const { url: collectorUrl, secret } = resolveCollector();
     if (collectorUrl) {
         const referer = parseReferer(request.headers.get('referer'));
         const userAgent = request.headers.get('user-agent');
@@ -267,7 +272,10 @@ function clickResponse(args: {
             user_agent: rawUserAgent(userAgent),
             referer_host: referer?.host ?? null,
             referer_path: referer?.path ?? null,
-        }).then((answer) => {
+            occurred_at: Math.floor(Date.now() / 1000),
+            // The visitor's address travels with the secret or not at all.
+            ...(secret ? { ip: trustedClientAddress(request.headers, args.clientAddress) } : {}),
+        }, secret).then((answer) => {
             // Reached, and refused: the click is not counted either.
             // A 4xx or 5xx is said like a failure to connect, with the
             // status and nothing else.
@@ -297,7 +305,20 @@ function clickResponse(args: {
     });
 }
 
-/** The click collector of the receiving end (`lib/events-url.ts`), null when none is configured. */
-function resolveCollectorUrl(): string | null {
-    return eventsUrl('clicks');
+/**
+ * The click collector of the receiving end (`lib/events-url.ts`), and
+ * the secret to present there.
+ *
+ * The secret, and with it the visitor's address, is sent only to an
+ * address the forms would be sent to: https, or a loopback host
+ * (`resolveEventsUrl`). To any other configured address (a Node server
+ * that reaches the Foundry API over plain http on its own network)
+ * the beacon leaves as it always did, with neither: that collector
+ * counts the click without a visitor.
+ */
+function resolveCollector(): { url: string | null; secret: string | null } {
+    const secret = relaySecret();
+    const protectedUrl = secret ? resolveEventsUrl('clicks') : null;
+
+    return protectedUrl ? { url: protectedUrl, secret } : { url: eventsUrl('clicks'), secret: null };
 }

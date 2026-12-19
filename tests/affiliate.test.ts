@@ -688,6 +688,8 @@ test('sendClickEvent: POSTs JSON with keepalive', async () => {
 
 interface RedirectHarness {
     beacons: Array<Record<string, unknown>>;
+    /** The `Authorization` header of each beacon, null when it carried none. */
+    beaconAuthorizations: Array<string | null>;
     waitUntilCalls: Promise<unknown>[];
     restore: () => void;
 }
@@ -704,6 +706,7 @@ function mockRedirectWorld(map: unknown): RedirectHarness {
 
     const harness: RedirectHarness = {
         beacons: [],
+        beaconAuthorizations: [],
         waitUntilCalls: [],
         restore: () => {
             globalThis.fetch = originalFetch;
@@ -732,6 +735,7 @@ function mockRedirectWorld(map: unknown): RedirectHarness {
         }
         if (href.includes('/events/clicks')) {
             harness.beacons.push(JSON.parse(String(init?.body)));
+            harness.beaconAuthorizations.push(new Headers(init?.headers).get('authorization'));
             return new Response(null, { status: 204 });
         }
         throw new Error(`unexpected fetch: ${href}`);
@@ -1208,4 +1212,126 @@ test('redirectClick: 404 and 503 answers carry the tag too', async () => {
             world.restore();
         }
     }
+});
+
+// ─── The beacon on a protected channel: secret, visitor address, time ───
+
+/** Runs `fn` with the settings of a deployment, restored afterwards whatever happens. */
+async function withSettings(settings: Record<string, string | undefined>, fn: () => Promise<void>): Promise<void> {
+    const saved = Object.fromEntries(Object.keys(settings).map((name) => [name, process.env[name]]));
+    const apply = (values: Record<string, string | undefined>): void => {
+        for (const [name, value] of Object.entries(values)) {
+            if (value === undefined) {
+                delete process.env[name];
+            } else {
+                process.env[name] = value;
+            }
+        }
+    };
+    apply(settings);
+    try {
+        await fn();
+    } finally {
+        apply(saved);
+    }
+}
+
+async function clickOnce(world: RedirectHarness, headers: Record<string, string> = {}): Promise<void> {
+    const response = await redirectClick({
+        code: 'abc123def456',
+        ...clickArgs('https://site-a.test/go/abc123def456', { headers }),
+        clientAddress: headers['cf-connecting-ip'] ?? null,
+        waitUntil: (promise) => world.waitUntilCalls.push(promise),
+    });
+    assert.equal(response.status, 302);
+    await Promise.all(world.waitUntilCalls);
+}
+
+test('redirectClick: over https the beacon carries the secret, the visitor address and the time of the click', async () => {
+    const world = mockRedirectWorld(redirectMap());
+    try {
+        await withSettings({
+            FOUNDRY_EVENTS_URL: 'https://relay.example/events',
+            FOUNDRY_CONTACT_SECRET: 'worker-secret-of-this-website',
+            TRUSTED_CLIENT_IP_HEADER: 'cf-connecting-ip',
+        }, async () => {
+            const before = Math.floor(Date.now() / 1000);
+            await clickOnce(world, { 'cf-connecting-ip': '203.0.113.9', 'x-forwarded-for': '198.51.100.1' });
+
+            assert.deepEqual(world.beaconAuthorizations, ['Bearer worker-secret-of-this-website']);
+            assert.equal(world.beacons[0].ip, '203.0.113.9', 'the address the edge vouches for, not one the visitor wrote');
+            assert.equal(world.beacons[0].website_id, 3);
+            const at = world.beacons[0].occurred_at as number;
+            assert.ok(Number.isInteger(at) && at >= before && at <= before + 5, `occurred_at is now, in seconds (${at})`);
+        });
+    } finally {
+        world.restore();
+    }
+});
+
+test('redirectClick: the secret and the visitor address never leave over plain http', async () => {
+    const world = mockRedirectWorld(redirectMap());
+    try {
+        await withSettings({
+            FOUNDRY_EVENTS_URL: 'http://relay.example/events',
+            FOUNDRY_CONTACT_SECRET: 'worker-secret-of-this-website',
+            TRUSTED_CLIENT_IP_HEADER: 'cf-connecting-ip',
+        }, async () => {
+            await clickOnce(world, { 'cf-connecting-ip': '203.0.113.9' });
+
+            assert.deepEqual(world.beaconAuthorizations, [null]);
+            assert.ok(!('ip' in world.beacons[0]), 'no address in a beacon that carries no secret');
+            assert.equal(world.beacons.length, 1, 'the click is still reported, as before');
+        });
+    } finally {
+        world.restore();
+    }
+});
+
+test('redirectClick: without a secret the beacon is the one a Node server always sent', async () => {
+    const world = mockRedirectWorld(redirectMap());
+    try {
+        await withSettings({
+            FOUNDRY_EVENTS_URL: 'https://relay.example/events',
+            FOUNDRY_CONTACT_SECRET: undefined,
+            TRUSTED_CLIENT_IP_HEADER: 'cf-connecting-ip',
+        }, async () => {
+            await clickOnce(world, { 'cf-connecting-ip': '203.0.113.9' });
+
+            assert.deepEqual(world.beaconAuthorizations, [null]);
+            assert.ok(!('ip' in world.beacons[0]));
+        });
+    } finally {
+        world.restore();
+    }
+});
+
+test('redirectClick: a deployment that names no trusted address sends none, never a header the visitor wrote', async () => {
+    const world = mockRedirectWorld(redirectMap());
+    try {
+        await withSettings({
+            FOUNDRY_EVENTS_URL: 'https://relay.example/events',
+            FOUNDRY_CONTACT_SECRET: 'worker-secret-of-this-website',
+            TRUSTED_CLIENT_IP_HEADER: undefined,
+        }, async () => {
+            await clickOnce(world, { 'x-forwarded-for': '198.51.100.1' });
+
+            assert.deepEqual(world.beaconAuthorizations, ['Bearer worker-secret-of-this-website']);
+            assert.equal(world.beacons[0].ip, null);
+        });
+    } finally {
+        world.restore();
+    }
+});
+
+test('sendClickEvent: a redirect is never followed, so the secret is never replayed elsewhere', async () => {
+    let seen: RequestInit = {};
+    await withFakeFetch((_url, init) => {
+        seen = init ?? {};
+        return new Response(null, { status: 204 });
+    }, async () => {
+        await sendClickEvent('https://relay.example/events/clicks', { code: 'abc123def456', click_id: '01J8ZK4N2QW3E4R5T6Y7U8I9O0' }, 's3cret');
+        assert.equal(seen.redirect, 'manual');
+        assert.equal(new Headers(seen.headers).get('authorization'), 'Bearer s3cret');
+    });
 });

@@ -611,6 +611,15 @@ export interface ClickEventPayload {
     referer_host?: string | null;
     referer_path?: string | null;
     geo_rule_idx?: number | null;
+    /** When the click happened, in Unix seconds: the receiving end may store it later. */
+    occurred_at?: number | null;
+    /**
+     * The visitor's address as this deployment's edge vouches for it
+     * (`lib/client-address.ts`). Sent ONLY with the secret, over a
+     * channel that protects both: the receiving end hashes it and
+     * never stores it. Without it a click is counted with no visitor.
+     */
+    ip?: string | null;
 }
 
 /**
@@ -624,15 +633,27 @@ export interface ClickEventPayload {
  *
  * Returns the in-flight promise so the redirector can pass it to
  * `waitUntil` and tests can verify the call shape.
+ *
+ * `secret` is the one this server side shares with the receiving end
+ * (`FOUNDRY_CONTACT_SECRET`), sent as a bearer token like the forms
+ * do. The caller gives it only for an address a secret may travel to
+ * (`resolveEventsUrl`). A redirect is never followed, so the secret is
+ * never replayed elsewhere.
  */
 export function sendClickEvent(
     collectorUrl: string,
     payload: ClickEventPayload,
+    secret: string | null = null,
 ): Promise<Response> {
     return fetch(collectorUrl, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            ...(secret ? { Authorization: `Bearer ${secret}` } : {}),
+        },
         body: JSON.stringify(payload),
+        redirect: 'manual',
         keepalive: true,
         // An unreachable collector must not hold the worker (or the
         // event loop) for as long as the platform allows.

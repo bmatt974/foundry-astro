@@ -221,7 +221,7 @@ nor in the bundle:
 | Setting | What | How it is given |
 |---|---|---|
 | `FOUNDRY_EVENTS_URL` | where clicks and forms are posted (`src/lib/events-url.ts`) | a secret of the deployment |
-| `FOUNDRY_CONTACT_SECRET` | the secret shared with the receiving end | a secret of the deployment |
+| `FOUNDRY_CONTACT_SECRET` | this website's own secret, derived by the deployer; sent with forms and with the click beacon | a secret of the deployment |
 
 The receiving end is called by the worker only. No page, script or
 response of a website carries its address, and a visitor's browser
@@ -250,6 +250,8 @@ mkdir -p ~/.config/foundry-edge && chmod 700 ~/.config/foundry-edge
 $EDITOR ~/.config/foundry-edge/dev.env    # then: chmod 600 ~/.config/foundry-edge/dev.env
 #   FOUNDRY_EVENTS_URL=http://127.0.0.1:8000/api/v1/events
 #   FOUNDRY_CONTACT_SECRET=<the local CONTACT_FORM_SECRET>
+#   (against the online application instead: its `/events` address and the
+#   website's derived secret, see `online/README.md` in the monorepo)
 
 # 4. Serve it. `--env-file` is what `wrangler dev` 4.176.0 offers for this
 #    (checked with `wrangler dev --help`); both values reach the worker as
