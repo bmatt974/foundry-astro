@@ -23,6 +23,7 @@ import {
     fetchPage,
     fetchSitemap,
     fetchSitemapUrls,
+    fetchWebsiteByHost,
     type SitemapUrl,
 } from '../lib/foundry';
 import { useRoutes } from '../lib/routes';
@@ -45,6 +46,21 @@ export async function getStaticPaths() {
         refs: buildRefsFilter(),
         pathsGlob: buildPathsGlobFilter(),
     });
+
+    // Tell the build's head guard what this build was asked to write:
+    // it holds the output against this list (see `lib/build-routes.ts`).
+    // A surgical build filters the feed above; the redirects Astro
+    // writes come from the unfiltered one (astro.config.mjs), so they
+    // are listed in full.
+    const { recordBuildRoutes, toBuildRoutes } = await import('../lib/build-routes');
+    const isFiltered = buildRefsFilter().length > 0 || buildPathsGlobFilter().length > 0;
+    const redirects = isFiltered
+        ? (await fetchSitemapUrls(hostname, {})).filter((url) => url.kind === 'redirect')
+        : [];
+    const website = await fetchWebsiteByHost(hostname);
+    const hostnameOf = (locale: string | undefined): string =>
+        website?.locales.find((row) => row.locale === locale)?.hostname ?? hostname;
+    recordBuildRoutes(`dist/${hostname}`, toBuildRoutes([...urls.filter((url) => !isFiltered || url.kind !== 'redirect'), ...redirects], hostnameOf));
 
     // `kind === 'redirect'` rows are owned by `astro.config.mjs`
     // `redirects:` field — the adapter emits provider-native rules
@@ -200,6 +216,7 @@ if (kind === 'author' && authorDetail !== null) {
             description={pageDescription ?? undefined}
             availableLocales={authorAvailableLocales}
             canonicalUrl={authorCanonical}
+            image={authorDetail.photo_url}
         />
     )}
     {kind === 'landing' && (

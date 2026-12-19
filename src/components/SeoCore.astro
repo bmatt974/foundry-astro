@@ -16,7 +16,9 @@ import { imageUrl } from '../lib/image';
 import {
     alternateUrls,
     buildJsonLd,
+    isRobotsMeta,
     pageUrl,
+    resolveRobotsContent,
     serializeJsonLd,
     siteUrl,
     type SeoExtras,
@@ -43,9 +45,12 @@ interface Props {
      *  `availableLocales`. When omitted, defaults to the page's own
      *  canonical (or the locale root when page is null). */
     canonicalUrl?: string;
+    /** Social image for a synthetic route that has no `Page` row to
+     *  take a cover from (the author profile's photo). */
+    image?: string | null;
 }
 
-const { page, locale, type, title, description, noindex = false, extras, availableLocales, canonicalUrl: canonicalOverride } = Astro.props;
+const { page, locale, type, title, description, noindex = false, extras, availableLocales, canonicalUrl: canonicalOverride, image: imageOverride } = Astro.props;
 const tenant = Astro.locals.tenant as TenantContext;
 
 const t = page?.translation ?? null;
@@ -74,17 +79,44 @@ const rawImage = page?.cover_image
     ?? (page?.sourceable && 'cover_image' in page.sourceable
         ? page.sourceable.cover_image
         : null);
-const socialImage = rawImage ? imageUrl(rawImage, { width: 1200 }) : null;
+const socialImage = rawImage ? imageUrl(rawImage, { width: 1200 }) : (imageOverride ?? null);
+// The 1200 x 675 box is the cover pipeline's; an overriding image
+// (a square portrait) must not be announced with it.
+const hasCoverDimensions = rawImage !== null && rawImage !== undefined;
 
-const robotsContent = (noindex || (page && page.is_indexable === false))
-    ? 'noindex, follow'
-    : null;
+// One robots meta per page, so a theme's own robots line is folded
+// into it rather than printed a second time below.
+const robotsContent = resolveRobotsContent(noindex || page?.is_indexable === false, extras);
+const extraMeta = (extras?.extraMeta ?? []).filter((m) => !isRobotsMeta(m));
+
+// Tell the build's head guard what the payload carried for the two
+// tags the front must not make up. Static builds only: a page rendered
+// on request (dev, preview) has no build to be checked against.
+const buildHostname = import.meta.env.WEBSITE_BUILD_HOSTNAME;
+if (import.meta.env.PROD && Astro.isPrerendered && buildHostname) {
+    const { headPayloadOf, recordHeadPayload } = await import('../lib/head-payload');
+    // Raw payload fields and props, deliberately NOT the variables the
+    // tags below are printed from: were that chain to break, the record
+    // still says the value existed and the guard refuses the page.
+    recordHeadPayload(`dist/${buildHostname}`, Astro.url.pathname, headPayloadOf({
+        descriptions: [
+            Astro.props.description,
+            Astro.props.page?.translation?.meta_description,
+            Astro.props.page?.translation?.snippet,
+        ],
+        images: [
+            Astro.props.image,
+            Astro.props.page?.cover_image,
+            (Astro.props.page?.sourceable as { cover_image?: string | null } | null | undefined)?.cover_image,
+        ],
+    }));
+}
 
 const ogLocale = locale.replace('-', '_');
 const websiteLocale = tenant.locales.find((l) => l.locale === locale);
 
 // Per-page SEO tier (anti-footprint): not every page ships the
-// full schema + og:image + twitter suite. Seeded from hostname +
+// twitter suite. Seeded from hostname +
 // slug so it's stable across rebuilds and varies across pages /
 // sites. See `lib/seo-tier.ts`.
 const tier = computePageTier(page, tenant);
@@ -104,7 +136,7 @@ const jsonLd = jsonLdGraph ? serializeJsonLd(jsonLdGraph) : null;
 ---
 
 {resolvedDescription && <meta name="description" content={resolvedDescription} />}
-{robotsContent && <meta name="robots" content={robotsContent} />}
+<meta name="robots" content={robotsContent} />
 {canonicalUrl && <link rel="canonical" href={canonicalUrl} />}
 
 {alternates.map((a) => <link rel="alternate" hreflang={a.hreflang} href={a.href} />)}
@@ -118,16 +150,16 @@ const jsonLd = jsonLdGraph ? serializeJsonLd(jsonLdGraph) : null;
 {tenant.locales
     .filter((l) => l.enabled && l.locale !== locale)
     .map((l) => <meta property="og:locale:alternate" content={l.locale.replace('-', '_')} />)}
-{cfg.emitOgImage && socialImage && <meta property="og:image" content={socialImage} />}
-{cfg.emitOgImage && socialImage && <meta property="og:image:width" content="1200" />}
-{cfg.emitOgImage && socialImage && <meta property="og:image:height" content="675" />}
+{socialImage && <meta property="og:image" content={socialImage} />}
+{socialImage && hasCoverDimensions && <meta property="og:image:width" content="1200" />}
+{socialImage && hasCoverDimensions && <meta property="og:image:height" content="675" />}
 
 {cfg.emitTwitter && <meta name="twitter:card" content={cfg.emitTwitterImage && socialImage ? 'summary_large_image' : 'summary'} />}
 {cfg.emitTwitter && <meta name="twitter:title" content={resolvedTitle} />}
 {cfg.emitTwitter && resolvedDescription && <meta name="twitter:description" content={resolvedDescription} />}
 {cfg.emitTwitter && cfg.emitTwitterImage && socialImage && <meta name="twitter:image" content={socialImage} />}
 
-{extras?.extraMeta?.map((m) => (
+{extraMeta.map((m) => (
     <meta name={m.name} property={m.property} content={m.content} />
 ))}
 {extras?.extraLinks?.map((l) => (

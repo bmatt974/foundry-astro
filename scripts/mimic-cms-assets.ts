@@ -28,6 +28,7 @@ import {
     antiFootprintTemplates,
     getAntiFootprint,
 } from '../src/lib/anti-footprint/registry.ts';
+import { linkedFaviconResponses } from '../src/lib/anti-footprint/favicon.ts';
 import { favHash } from '../src/lib/anti-footprint/util.ts';
 import type { FakeResponseContext, FakeResponseSpec } from '../src/lib/anti-footprint/types.ts';
 
@@ -63,9 +64,29 @@ const stateFile = path.join('dist', '.mimic-state', `${hostname}.json`);
 // CSS URL rewrite
 // ──────────────────────────────────────────────
 
+const fakeCtx: FakeResponseContext = {
+    async loadAsset(name: string): Promise<Buffer> {
+        return await fs.readFile(path.join('scripts', 'assets', name));
+    },
+};
+
 const cssFile = await findCssFile(path.join(clientDir, '_astro'));
 if (cssFile === null) {
-    console.warn('[mimic-cms-assets] No registry CSS file found in', path.join(clientDir, '_astro'), '— skipping.');
+    // The themes inline their stylesheet today, so there is no CSS
+    // file to move and this is the branch every build takes. It used
+    // to write nothing at all; it now writes the favicon the head
+    // links, and ONLY that: the other fake responses (xmlrpc, wp-json,
+    // `_headers`…) stay unshipped, as they have been since the themes
+    // inlined their CSS. Reviving them is a decision of its own.
+    console.warn('[mimic-cms-assets] No registry CSS file found in', path.join(clientDir, '_astro'), '— CSS rewrite and fake responses skipped.');
+    const icons = linkedFaviconResponses(
+        config.seoExtras(websiteSlug, fingerprintPreset),
+        await config.fakeResponses(websiteSlug, fakeCtx, fingerprintPreset),
+    );
+    for (const spec of icons) {
+        await writeAt(clientDir, spec);
+    }
+    console.log(`[mimic-cms-assets] ${template}: wrote ${icons.length} favicon file(s).`);
     process.exit(0);
 }
 
@@ -137,12 +158,6 @@ for (const name of await fs.readdir(astroDir)) {
 // ──────────────────────────────────────────────
 // Fake responses
 // ──────────────────────────────────────────────
-
-const fakeCtx: FakeResponseContext = {
-    async loadAsset(name: string): Promise<Buffer> {
-        return await fs.readFile(path.join('scripts', 'assets', name));
-    },
-};
 
 const fakeSpecs = await config.fakeResponses(websiteSlug, fakeCtx, fingerprintPreset);
 for (const spec of fakeSpecs) {

@@ -11,11 +11,13 @@
  *
  * Distribution (rough, can be retuned per anti-footprint testing):
  *
- *   30% featured  — full suite: og:image, twitter:card with image,
- *                   canonical, hreflang
- *   50% standard  — og + canonical + hreflang, twitter without image
- *   20% light     — title + description + canonical, no og:image,
- *                   no twitter
+ *   30% featured  — twitter:card with image
+ *   50% standard  — twitter tags without image
+ *   20% light     — no twitter tags
+ *
+ * The Open Graph tags, `og:image` included, are NOT part of the tier
+ * any more: they are plumbing every page carries, and the build's
+ * head guard (`lib/head-guard.ts`) refuses a page without them.
  *
  * Structured data is NOT part of the tier: how much JSON-LD a site
  * emits is the site's level (`experiments.jsonld_level`), the same on
@@ -76,8 +78,6 @@ export function computePageTier(page: Page | null, tenant: TenantContext): SeoTi
 }
 
 export interface TierConfig {
-    /** Emit og:image + og:image:width/height. */
-    readonly emitOgImage: boolean;
     /** Emit twitter:card / twitter:title / twitter:description. */
     readonly emitTwitter: boolean;
     /** Emit twitter:image specifically (separate from generic twitter tags). */
@@ -88,19 +88,16 @@ export function tierConfig(tier: SeoTier): TierConfig {
     switch (tier) {
         case 'featured':
             return {
-                emitOgImage: true,
                 emitTwitter: true,
                 emitTwitterImage: true,
             };
         case 'standard':
             return {
-                emitOgImage: true,
                 emitTwitter: true,
                 emitTwitterImage: false,
             };
         case 'light':
             return {
-                emitOgImage: false,
                 emitTwitter: false,
                 emitTwitterImage: false,
             };

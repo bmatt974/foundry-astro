@@ -433,23 +433,130 @@ function nonEmptyString(value: unknown): string | null {
 }
 
 /**
+ * Assistants fetching a page because a PERSON asked them to: they
+ * follow the link on behalf of a buyer, so they are served like a
+ * visitor and counted apart (`Assistant`). Each token is the one the
+ * vendor documents for user-initiated fetches:
+ *
+ *   - ChatGPT-User         https://platform.openai.com/docs/bots
+ *   - Claude-User          https://support.claude.com/en/articles/8896518-does-anthropic-crawl-data-from-the-web-and-how-can-site-owners-block-the-crawler
+ *   - Perplexity-User      https://docs.perplexity.ai/guides/bots
+ *   - meta-externalfetcher https://developers.facebook.com/docs/sharing/webmasters/web-crawlers
+ *   - MistralAI-User       https://docs.mistral.ai/robots
+ *   - Google-Agent         https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent
+ *
+ * Google-Agent browses, fills a basket and books when a person asks
+ * it to. Its documented agent is a full Chrome string ending in
+ * `(compatible; Google-Agent; +https://developers.google.com/crawling/…)`:
+ * without this entry the word "crawling" in that reference refuses a
+ * buyer's agent. Google's other user-triggered fetchers (FeedFetcher,
+ * Google-Read-Aloud, Google-Site-Verification…) stay crawlers.
+ *
+ * The same vendors' indexing and training agents (GPTBot,
+ * OAI-SearchBot, ClaudeBot, Claude-Web, anthropic-ai, PerplexityBot,
+ * meta-externalagent, MistralAI-Index, MistralAI-Training, cohere-ai)
+ * are NOT here: they stay crawlers.
+ *
+ * The token must be a whole product token: at the start or after a
+ * space or `;`, and followed by `/`, a space, `;`, `)` or the end.
+ * Never inside another word (`NotChatGPT-UserBot`) nor inside a URL.
+ */
+const ASSISTANT_UA_PATTERN = /(?:^|[\s;])(?:ChatGPT-User|Claude-User|Perplexity-User|meta-externalfetcher|MistralAI-User|Google-Agent)(?=[/\s;)]|$)/i;
+
+/**
+ * The reference an agent advertises about itself: a parenthesised
+ * `(+…)`, absolute or RELATIVE (Meta documents
+ * `(+/documentation/sharing/webmasters/web-crawlers)`), a bare `+…`
+ * (`+https://openai.com/bot`, `+Claude-User@anthropic.com`) or a plain
+ * URL. The assistants' own references carry crawler words, so they are
+ * set aside before an assistant is checked for crawler tokens.
+ */
+const UA_REFERENCE_PATTERN = /\(\+[^)]*\)|\+[^\s;)]+|https?:\/\/[^\s;)]*/gi;
+
+/**
+ * True when the agent is an assistant acting for a person. An agent
+ * carrying BOTH an assistant token and a crawler token is a crawler:
+ * refusing is the safe side.
+ */
+export function isAssistantUa(ua: string | null): boolean {
+    if (!ua) {
+        return false;
+    }
+    const withoutReferences = ua.replace(UA_REFERENCE_PATTERN, '');
+    return ASSISTANT_UA_PATTERN.test(withoutReferences) && !matchesCrawlerPattern(withoutReferences);
+}
+
+/**
+ * Agents that declare themselves as something other than a visitor's
+ * browser (indexing, training, link previews, monitoring). Three groups:
+ *
+ *   - the generic crawler words. `bot` must end its word (`Googlebot/`,
+ *     `bingbot;`, `AdsBot-Google`) and not be the tail of a device
+ *     brand whose model name sits in real Android agents. The
+ *     lookbehind `(?<!cu)` is that exemption list (`Cubot` today): a
+ *     new brand ending in "bot" is added there, as `(?<!cu|xx)`;
+ *   - declared fetchers whose name carries none of those words: search
+ *     and safety agents, link-preview fetchers, headless browsers;
+ *   - what only ever opens an agent string: bare HTTP libraries, and
+ *     the preview fetchers of messaging apps. Those are anchored at the
+ *     start on purpose: the IN-APP webviews of WhatsApp, Viber and the
+ *     like are real visitors, whose agent is a `Mozilla/5.0 …` string
+ *     that merely ENDS with the app token. Never match them by
+ *     substring.
+ *
+ * Declared agents only: a crawler posing as a browser passes, and is
+ * out of reach of anything reading the User-Agent.
+ */
+const CRAWLER_UA_PATTERNS: readonly RegExp[] = [
+    /(?<!cu)bot(?![a-z])|crawl|spider|slurp/i,
+    /facebookexternalhit|meta-externalagent|meta-webindexer|meta-externalads|anthropic-ai|Claude-Web|cohere-ai|MistralAI-Index|MistralAI-Training|Mediapartners-Google|Google-InspectionTool|GoogleOther|Google-Extended|Google-Read-Aloud|Google-Safety|Google Web Preview|Google-PageRenderer|Google-Site-Verification|Google Favicon|GoogleProducer|APIs-Google|FeedFetcher|BingPreview|Yeti\/|ia_archiver|SkypeUriPreview|Slack-ImgProxy|Embedly|Iframely|HeadlessChrome|Lighthouse|PhantomJS/i,
+    /^(WhatsApp\/|Viber|curl|Wget|python-requests|python-httpx|Python-urllib|aiohttp|Go-http-client|okhttp|Apache-HttpClient|Java|libwww-perl|Scrapy|axios|node-fetch|node|undici|GuzzleHttp|Ruby|Faraday|PHP\/|Dalvik\/|PostmanRuntime|HTTrack)(?![a-z])/i,
+];
+
+/**
+ * True when the agent names a crawler, a fetcher or an HTTP library.
+ * An assistant acting for a person is not one. A missing agent is not
+ * "recognized" here and returns false: the redirector refuses it on
+ * its own.
+ */
+export function isCrawlerUa(ua: string | null): boolean {
+    if (!ua || isAssistantUa(ua)) {
+        return false;
+    }
+    return matchesCrawlerPattern(ua);
+}
+
+function matchesCrawlerPattern(ua: string): boolean {
+    return CRAWLER_UA_PATTERNS.some((pattern) => pattern.test(ua));
+}
+
+/**
  * Best-effort UA family extraction. Avoids pulling a 500KB UA-parser
  * dep into every worker — a handful of regex covers ~95% of real
  * traffic, the long tail rolls up into "Other" without hurting the
- * dashboard. Order matters: Edge ships a Chrome UA so it must match
- * first.
+ * dashboard. Order matters: assistants and crawlers come first because
+ * Googlebot, Bingbot and the assistants ship `Chrome/` and `Safari/`
+ * tokens, and Edge ships a Chrome UA so it must match before Chrome.
+ * `EdgiOS/` and `CriOS/` are Edge and Chrome on iOS, which carry no
+ * `Edg/` or `Chrome/` token.
  */
 export function parseUaFamily(ua: string | null): string | null {
     if (!ua) {
         return null;
     }
-    if (/EdgA?\//.test(ua)) {
+    if (isAssistantUa(ua)) {
+        return 'Assistant';
+    }
+    if (matchesCrawlerPattern(ua)) {
+        return 'Bot';
+    }
+    if (/Edg(A|iOS)?\//.test(ua)) {
         return 'Edge';
     }
     if (/OPR\/|Opera\//.test(ua)) {
         return 'Opera';
     }
-    if (/Chrome\//.test(ua)) {
+    if (/Chrome\/|CriOS\//.test(ua)) {
         return 'Chrome';
     }
     if (/Firefox\//.test(ua)) {
@@ -458,10 +565,20 @@ export function parseUaFamily(ua: string | null): string | null {
     if (/Safari\//.test(ua)) {
         return 'Safari';
     }
-    if (/bot|crawl|spider|slurp/i.test(ua)) {
-        return 'Bot';
-    }
     return 'Other';
+}
+
+/** Length of the collector's `user_agent` column. */
+const USER_AGENT_MAX_LENGTH = 512;
+
+/**
+ * The agent as it was sent, cut to what the collector stores. It goes
+ * beside `ua_family` so crawlers can be told apart more finely later
+ * than the family allows. A header value holds no character outside
+ * one byte, so cutting by length never splits one.
+ */
+export function rawUserAgent(ua: string | null): string | null {
+    return ua ? ua.slice(0, USER_AGENT_MAX_LENGTH) : null;
 }
 
 export interface ClickEventPayload {
@@ -478,6 +595,8 @@ export interface ClickEventPayload {
     page_block_id?: number | null;
     country?: string | null;
     ua_family?: string | null;
+    /** The raw User-Agent, truncated (`rawUserAgent`). */
+    user_agent?: string | null;
     referer_host?: string | null;
     referer_path?: string | null;
     geo_rule_idx?: number | null;

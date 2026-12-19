@@ -27,17 +27,30 @@
  * path. `Cache-Control: no-store` keeps the 302 from being cached
  * along the way — every click goes through the worker (each must
  * mint its own subid), not a cached redirect.
+ *
+ * Crawlers are turned away before anything is resolved: an agent that
+ * declares itself a crawler (`isCrawlerUa`), or a request with no
+ * agent at all (no browser sends none), gets an empty 403 — no click
+ * id, no beacon, no partner address. An assistant fetching for a
+ * person (`isAssistantUa`) is not a crawler: it gets the normal 302
+ * and its click is counted under the `Assistant` family. Every
+ * response of the redirector, whatever its status, carries
+ * `X-Robots-Tag: noindex, nofollow`; the website's prefix is also
+ * disallowed in `robots.txt` (lib/robots.ts) for the crawlers that
+ * read it.
  */
 import {
     generateClickUlid,
     getVisitorCountry,
     injectSubId,
+    isCrawlerUa,
     BLOCK_PARAM,
     loadLinkMap,
     parseClickZone,
     parsePlacement,
     parseReferer,
     parseUaFamily,
+    rawUserAgent,
     pickTarget,
     PLACEMENT_PARAM,
     sendClickEvent,
@@ -86,13 +99,39 @@ export function matchAffiliateClickPath(pathname: string): { prefix: string; cod
  * runtime may cancel the beacon fetch the moment the 302 returns,
  * silently dropping the click row.
  */
-export async function redirectClick(args: {
+export async function redirectClick(args: ClickArgs): Promise<Response> {
+    const userAgent = args.request.headers.get('user-agent')?.trim() ?? '';
+    const response = userAgent === '' || isCrawlerUa(userAgent)
+        ? crawlerResponse()
+        : await resolveClick(args);
+    response.headers.set('X-Robots-Tag', ROBOTS_TAG);
+    return response;
+}
+
+interface ClickArgs {
     code: string;
     request: Request;
     url: URL;
     clientAddress?: string | null;
     waitUntil?: ((promise: Promise<unknown>) => void) | null;
-}): Promise<Response> {
+}
+
+const ROBOTS_TAG = 'noindex, nofollow';
+
+/**
+ * What a declared crawler or an agentless request gets: an empty 403,
+ * decided before the link map is even loaded, so the answer is the
+ * same for a served code and an unknown one. `no-store` keeps a cache
+ * on the way from handing this refusal to the next visitor.
+ */
+function crawlerResponse(): Response {
+    return new Response(null, {
+        status: 403,
+        headers: { 'Cache-Control': 'no-store' },
+    });
+}
+
+async function resolveClick(args: ClickArgs): Promise<Response> {
     const { code, request, url, clientAddress, waitUntil } = args;
 
     const linkMap = await loadLinkMap(url.origin);
@@ -143,13 +182,7 @@ export async function redirectClick(args: {
  *     never published a search-map.json (HTTP 404) counts as an empty
  *     map, so its unknown codes keep answering 404.
  */
-async function redirectSearchClick(args: {
-    code: string;
-    request: Request;
-    url: URL;
-    clientAddress?: string | null;
-    waitUntil?: ((promise: Promise<unknown>) => void) | null;
-}): Promise<Response> {
+async function redirectSearchClick(args: ClickArgs): Promise<Response> {
     const { code, request, url, clientAddress, waitUntil } = args;
 
     const searchMap = await loadSearchMap(url.origin);
@@ -210,7 +243,7 @@ function clickResponse(args: {
     waitUntil?: ((promise: Promise<unknown>) => void) | null;
     partnerUrl: string;
     country: string | null;
-    beacon: Omit<ClickEventPayload, 'click_id' | 'country' | 'ua_family' | 'referer_host' | 'referer_path'>;
+    beacon: Omit<ClickEventPayload, 'click_id' | 'country' | 'ua_family' | 'user_agent' | 'referer_host' | 'referer_path'>;
 }): Response {
     const { request, waitUntil, partnerUrl, country } = args;
 
@@ -220,11 +253,13 @@ function clickResponse(args: {
     const collectorUrl = resolveCollectorUrl();
     if (collectorUrl) {
         const referer = parseReferer(request.headers.get('referer'));
+        const userAgent = request.headers.get('user-agent');
         const beacon = sendClickEvent(collectorUrl, {
             ...args.beacon,
             click_id: clickId,
             country,
-            ua_family: parseUaFamily(request.headers.get('user-agent')),
+            ua_family: parseUaFamily(userAgent),
+            user_agent: rawUserAgent(userAgent),
             referer_host: referer?.host ?? null,
             referer_path: referer?.path ?? null,
         }).catch(() => { /* fire-and-forget */ });

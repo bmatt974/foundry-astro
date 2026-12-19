@@ -8,9 +8,13 @@
  * Themes use `{sitemap_url}` as a placeholder for the absolute
  * sitemap URL — substituted here so themes don't need to know
  * the hostname.
+ *
+ * The website's affiliate redirect prefix is closed to crawlers on top of
+ * the template (see `lib/robots.ts`), whatever the theme.
  */
 import type { APIRoute } from 'astro';
-import { getAntiFootprint } from '../lib/anti-footprint/registry';
+import { getAntiFootprint } from '../lib/anti-footprint/registry.ts';
+import { renderRobotsTxt } from '../lib/robots.ts';
 
 export const GET: APIRoute = ({ locals, url }) => {
     const tenant = locals.tenant;
@@ -21,7 +25,13 @@ export const GET: APIRoute = ({ locals, url }) => {
     const baseUrl = `${url.protocol}//${url.host}`;
     const sitemapUrl = `${baseUrl}/sitemap.xml`;
     const template = getAntiFootprint(tenant.website.template).robotsTxt;
-    const body = template.replaceAll('{sitemap_url}', sitemapUrl);
+    const body = renderRobotsTxt({
+        template,
+        sitemapUrl,
+        // Same fallback as the themes; `||` so an empty prefix cannot
+        // turn the rule into `Disallow: //`.
+        sitePrefix: tenant.experiments?.link_proxy_path || 'go',
+    });
 
     return new Response(body, {
         status: 200,
