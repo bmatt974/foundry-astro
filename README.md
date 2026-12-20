@@ -13,7 +13,7 @@ extract shared logic).
 
 ## Requirements
 
-- Node 22.12+
+- Node 22.23.4+ (the minimum of Astro 7)
 - A reachable Foundry API (the worktree's `php artisan serve` or the
   Valet site at `https://foundry-cms.test`)
 

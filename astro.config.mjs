@@ -241,6 +241,25 @@ function pinTheme(isPreviewBuild) {
     };
 }
 
+/**
+ * Drops the licence comment Tailwind opens its stylesheet with. The CSS
+ * minifier of Vite 8 keeps `/*!` comments (esbuild removed them), so
+ * every page would otherwise print the name and exact version of the
+ * build tool in its inline style.
+ *
+ * @returns {NonNullable<import('astro').ViteUserConfig['plugins']>[number]}
+ */
+function dropTailwindBanner() {
+    return {
+        name: 'drop-tailwind-banner',
+        apply: 'build',
+        transform: {
+            filter: { id: /\.css(?:$|\?)/ },
+            handler: (code) => ({ code: code.replace(/\/\*! tailwindcss v[^*]*\*\/\s*/g, ''), map: null }),
+        },
+    };
+}
+
 const isPreviewBuild = allowsThemeSwitch({ isDev: false, previewToken: process.env.FOUNDRY_PREVIEW_TOKEN });
 
 // https://astro.build/config
@@ -256,12 +275,32 @@ export default defineConfig({
     redirects: staticRedirects,
     integrations: [devSsrForPrerenderedRoutes(isPreviewBuild), pinTheme(isPreviewBuild)],
 
+    // Astro 7 takes the `Host` header for `localhost` unless it is listed
+    // here, and a form posted from a website's own page then looks like
+    // another website's. The server that renders on request answers every
+    // website, so its list cannot be written down: the one entry names no
+    // hostname and matches them all. Astro then trusts the
+    // `X-Forwarded-*` headers too: `src/fetch.ts` drops the forwarded
+    // host, and the proxy in front clears it and writes the visitor's
+    // address itself (slab's preview:
+    // `docs/ai-infrastructure/slab/foundry/nginx-preview.conf`). A public
+    // build renders nothing a form reaches and keeps the closed default.
+    security: {
+        allowedDomains: isPreviewBuild || !buildHostname ? [{}] : [],
+    },
+
     // The dev toolbar injects a custom element + shadow DOM into
     // every page. Its global event listeners can interfere with
     // theme-specific JS (Bootstrap collapse, etc.) when the toolbar
     // is hosted inside an iframe (e.g. `/dev/preview`). Off by
     // default — flip on via `astro dev --devtoolbar` if needed.
     devToolbar: { enabled: false },
+
+    // Astro 7 defaults to 'jsx', which drops the line breaks between
+    // inline elements: words and links of a theme written on separate
+    // lines would print glued together. `true` keeps the HTML rules the
+    // themes were written against (a line break reads as a space).
+    compressHTML: true,
 
     // We don't use Astro's <Image> component — remote images go
     // through `lib/image.ts` which rewrites CDN URLs at template
@@ -282,7 +321,15 @@ export default defineConfig({
         port: DEV_PORT,
     },
     vite: {
-        plugins: [tailwindcss()],
+        plugins: [tailwindcss(), dropTailwindBanner()],
+        build: {
+            // Vite 8 minifies CSS with Lightning CSS, which rewrites
+            // `(min-width: …)` as `(width >= …)` when every target reads
+            // it: a browser that does not would lose the whole
+            // responsive layout. Safari before 16.4 is the one named
+            // here, which keeps the media queries as they were written.
+            cssTarget: ['chrome111', 'edge111', 'firefox128', 'safari16.3', 'ios16.3'],
+        },
         // A literal, so the theme registry's `if/else` branches collapse
         // in a build of one website and the other themes (their CSS and
         // scripts included) are tree-shaken out. Empty keeps every
